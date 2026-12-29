@@ -795,13 +795,18 @@ class Seasonvar():
             ctl.selectItem(int(focus_on))
 
     def decodeEpisodeFileURL(self, episode):
-        schema = "http:"
         try:
             regex = r"(\/\/.*?=)"
             url = re.sub(regex, '', episode['file'])
             import base64
             url = base64.b64decode(url[2:]).decode("utf-8")
-            url = schema + url.split(" ")[0]
+            url = url.split(" ")[0]
+            if url.startswith("//"):
+                return "https:" + url
+            if url.startswith("http://"):
+                return "https://" + url[len("http://"):]
+            if not url.startswith("https://"):
+                return "https://" + url
             return url
         except Exception as e:
             self.log("Exception: %s" % str(e))

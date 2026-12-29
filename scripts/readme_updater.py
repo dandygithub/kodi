@@ -11,6 +11,17 @@ HEADER = "# Dandy's KODI Addons Project"
 
 IGNORE_ADDON_IDS=("script.module.dandy.search.history", "script.module.favorites", "script.module.translit", "script.module.videohosts", "script.module.xbmc.helpers")
 
+def _release_version_key(path):
+    name = os.path.basename(path)
+    if name.endswith('.zip'):
+        name = name[:-4]
+    version = name.rsplit('-', 1)[-1]
+    return tuple(
+        (0, int(part)) if part.isdigit() else (1, part)
+        for part in version.split('.')
+    )
+
+
 def get_addons_info(addons_path):
     mapper = {}
     for addon_path in search_addons(addons_path):
@@ -61,7 +72,7 @@ def generate(addons_mapper, zip_path):
                 releases.append(os.path.join(folder_name, filename))
         if not releases:
             continue
-        releases.sort(reverse=True)
+        releases.sort(key=_release_version_key, reverse=True)
         for release in releases:
             md5_file = release + '.md5'
             if os.path.exists(md5_file):
