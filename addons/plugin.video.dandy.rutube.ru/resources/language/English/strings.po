@@ -1,0 +1,35 @@
+# Kodi Media Center language file
+# Addon Name: RuTube.ru
+# Addon id: plugin.video.dandy.rutube.ru
+# Addon Provider: dandy
+
+msgid ""
+msgstr ""
+
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Language: en\n"
+
+msgctxt "#1000"
+msgid "Search"
+msgstr "Search"
+
+msgctxt "#1001"
+msgid "Unfortunately, site search haven't return any results."
+msgstr "Unfortunately, site search haven't return any results."
+
+msgctxt "#2000"
+msgid "next page (%s) >>>"
+msgstr "next page (%s) >>>"
+
+msgctxt "#2001"
+msgid "next page >>>"
+msgstr "next page >>>"
+
+msgctxt "#2002"
+msgid "to begin >>>"
+msgstr "to begin >>>"
+
+msgctxt "#3000"
+msgid "Select quality"
+msgstr "Select quality"
