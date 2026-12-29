@@ -1,4 +1,4 @@
 ﻿<settings>
     <setting id="mode" type="labelenum" label="Select videohost" values="auto|select|preferred" default="auto"/>
-    <setting id="preferred" type="select" label="Preferred videohost" enable="eq(-1, 2)" option="hidden" values="VIDEOCDN|COLLAPS|HDVB|VIDEOFRAME" default="VIDEOCDN"/>  
+    <setting id="preferred" type="select" label="Preferred videohost" enable="eq(-1, 2)" option="hidden" values="VIDEOCDN|COLLAPS|HDVB|VIDEOFRAME|ALLOHA|VEOVEO" default="VIDEOCDN"/>  
 </settings>

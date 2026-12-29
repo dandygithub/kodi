@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8" standalone="yes"?>
+<settings>
+    <category label="Основные">
+        <setting id="domain" type="text" label="Домен" default="reyhoho.fun"/>
+        <setting id="quality" type="labelenum" label="Качество по умолчанию" values="Максимальное|1080p|720p|480p" default="0"/>
+        <setting id="use_isa" type="bool" label="Использовать inputstream.adaptive для HLS/DASH" default="true"/>
+        <setting id="subtitles" type="labelenum" label="Субтитры" values="Спрашивать|Не использовать|Русские автоматически" default="0"/>
+    </category>
+</settings>
