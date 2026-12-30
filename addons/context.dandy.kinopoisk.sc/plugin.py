@@ -138,6 +138,7 @@ def get_kp_id(media_title, mode, year=None):
         return get_user_input()
 
 def get_engine(data):
+    data = (data or "").lower()
     if 'hdgo' in data:
         return 'hdgo'
     elif 'videoframe' in data:
@@ -191,7 +192,7 @@ def main_(mode, kp_id, orig_title, media_title, image):
     uri = sys.argv[0] + '?mode=process&kp_id=%s&media_title=%s&image=%s' % (kp_id, urllib.parse.quote_plus(media_title), urllib.parse.quote_plus(image))
     item = xbmcgui.ListItem(film_title)
     item.setArt({ 'thumb': image, 'icon' : image })
-    item.setInfo(type='Video', infoLabels={'title': film_title, 'label': film_title, 'plot': film_title})
+    item.setInfo(type='Video', infoLabels={'title': film_title, 'plot': film_title})
     xbmcplugin.addDirectoryItem(HANDLE, uri, item, True)
     xbmcplugin.setContent(HANDLE, 'movies')
     xbmcplugin.endOfDirectory(HANDLE, True)
@@ -214,7 +215,7 @@ def process(kp_id, media_title, image):
             li[1].setLabel(title)
             li[0] = li[0] + ("&title=%s" % (urllib.parse.quote_plus(title)))
                 
-        li[1].setInfo(type='Video', infoLabels={'title': li[1].getLabel(), 'label': media_title, 'plot': media_title})
+        li[1].setInfo(type='Video', infoLabels={'title': li[1].getLabel(), 'plot': media_title})
         xbmcplugin.addDirectoryItem(HANDLE, li[0], li[1], li[2])
     xbmcplugin.setContent(HANDLE, 'movies')
     xbmcplugin.endOfDirectory(HANDLE, True)
@@ -274,7 +275,7 @@ def _add_play_item(stream, title, media_title, image):
     )
     item = xbmcgui.ListItem(film_title)
     item.setArt({'thumb': image, 'icon': image})
-    item.setInfo(type='Video', infoLabels={'title': film_title, 'label': film_title, 'plot': film_title})
+    item.setInfo(type='Video', infoLabels={'title': film_title, 'plot': film_title})
     item.setProperty('IsPlayable', 'true')
     xbmcplugin.addDirectoryItem(HANDLE, uri, item, False)
 
@@ -390,7 +391,7 @@ def show(url, title, media_title, image, engine, season=None, episode=None):
                 uri = sys.argv[0] + '?mode=play&url=%s&title=%s&media_title=%s&direct=%d' % (link, title, media_title, direct)            
             item = xbmcgui.ListItem(film_title)
             item.setArt({ 'thumb': image, 'icon' : image })
-            item.setInfo(type='Video', infoLabels={'title': film_title, 'label': film_title, 'plot': film_title, 'overlay': xbmcgui.ICON_OVERLAY_WATCHED, 'playCount': 0})
+            item.setInfo(type='Video', infoLabels={'title': film_title, 'plot': film_title, 'overlay': xbmcgui.ICON_OVERLAY_WATCHED, 'playCount': 0})
             item.setProperty('IsPlayable', 'true')
             if subtitles: 
                 #urls = re.compile('http:\/\/.*?\.srt').findall(subtitles)
