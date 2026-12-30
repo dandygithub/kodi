@@ -1,5 +1,7 @@
 import os
 import sys
+import base64
+import json
 import urllib.request, urllib.parse, urllib.error, urllib.request, urllib.error, urllib.parse
 import re
 import socket
@@ -12,6 +14,7 @@ import XbmcHelpers
 common = XbmcHelpers
 
 import resources.lib.search as search
+import resources.lib.sc_yohoho as sc_yohoho
 
 import resources.lib.hdgo as hdgo
 import resources.lib.videoframe as videoframe
@@ -21,6 +24,7 @@ from videohosts import iframe
 from videohosts import videocdn
 from videohosts import hdvb
 from videohosts import collaps
+from videohosts import host_manager
 
 socket.setdefaulttimeout(120)
 
@@ -38,50 +42,53 @@ def get_media_title(kp_id, media_title):
     if not kp_id:
         return media_title
 
-    if media_title:
-        media_title_ = media_title
-    else:
-        media_title_ = "<" + kp_id + ">"
+    media_title_ = media_title if media_title else ("<" + kp_id + ">")
 
-    response = common.fetchPage({"link": "https://www.kinopoisk.ru/film/" + kp_id + "/"})
-
-    if response["status"] == 200:
-        content = response["content"].decode("utf-8")
-        try:
-            div = common.parseDOM(content, "div", attrs={"id": "headerFilm"})[0]
-            media_title_ = strip_(encode_('utf-8', common.parseDOM(div, "h1")[0]))
-        except:
-            pass
+    movie = sc_yohoho.get_movie(kp_id)
+    title = movie.get("title") or {}
+    name = title.get("russian") or title.get("original")
+    if name:
+        media_title_ = name
     return replace_(media_title_)
 
 
 def get_media_image(kp_id):
+    movie = sc_yohoho.get_movie(kp_id)
+    poster = ((movie.get("gallery") or {}).get("posterUrl") or "").strip()
+    if poster:
+        return poster
     return "https://st.kp.yandex.net/images/film_big/" + kp_id + ".jpg"
 
-def search_kp_id(media_title, mode):
+def _year_from_title(orig_title):
+    if not orig_title:
+        return None
+    match = re.search(r"[([]([12][90]\d\d)[])]", orig_title)
+    return match.group(1) if match else None
+
+
+def search_kp_id(media_title, mode, year=None):
     media = []
     media_titles = []
 
-    response = common.fetchPage({"link": "http://www.kinopoisk.ru/index.php?first=no&what=&kp_query=" + urllib.parse.quote_plus(media_title)})
-    if response["status"] == 200:
-        try:
-            content = response["content"].decode()
-            div = common.parseDOM(content, "div", attrs={"class": "search_results"})[0]
-            info = common.parseDOM(div, "div", attrs={"class": "info"})[0]
-            title = encode_('utf-8', decode_('cp1251', common.parseDOM(info, "a")[0]))
-            media.append(common.parseDOM(info, "a", ret="data-id")[0])            
-            media_titles.append(replace_(title + " (" + common.parseDOM(info, "span")[0] + ")"))
-            if (EXT_SEARCH == "true") and (mode != "search"):
-                divmain = common.parseDOM(content, "div", attrs={"class": "search_results search_results_last"})[0]
-                divs = common.parseDOM(divmain, "div", attrs={"class": "element"})
-                for div in divs:
-                   info = common.parseDOM(div, "div", attrs={"class": "info"})[0]
-                   title = encode_('utf-8', decode_('cp1251', common.parseDOM(info, "a")[0]))
-                   if media_title.decode('utf-8').upper() == title.decode('utf-8').upper(): 
-                       media.append(common.parseDOM(info, "a", ret="data-id")[0])
-                       media_titles.append(replace_(title + " (" + common.parseDOM(info, "span")[0] + ")"))
-        except:
-            pass
+    items = sc_yohoho.search(media_title)
+    if year:
+        year_matched = [
+            item for item in items
+            if str(item.get("year") or "") == str(year)
+        ]
+        if year_matched:
+            items = year_matched
+
+    for item in items:
+        kp_id = item.get("kinopoiskId") or item.get("id")
+        if not kp_id:
+            continue
+        title_info = item.get("title") or {}
+        title = title_info.get("russian") or title_info.get("original") or ""
+        item_year = item.get("year") or ""
+        media_type = item.get("type") or ""
+        media.append(str(kp_id))
+        media_titles.append(replace_("%s (%s) [%s]" % (title, item_year, media_type)))
 
     ret = 0
     if len(media) > 0:
@@ -124,9 +131,9 @@ def get_user_input():
         else: 
             return None    
 
-def get_kp_id(media_title, mode):
+def get_kp_id(media_title, mode, year=None):
     if media_title:
-        return search_kp_id(media_title, mode)
+        return search_kp_id(media_title, mode, year)
     else:
         return get_user_input()
 
@@ -147,14 +154,22 @@ def get_engine(data):
         return 'hdvb'
     elif 'collaps' in data:
         return 'collaps'
+    elif 'alloha' in data:
+        return 'alloha'
+    elif 'veoveo' in data:
+        return 'veoveo'
+    elif 'vibix' in data:
+        return 'vibix'
+    elif 'turbo' in data:
+        return 'turbo'
     else:
         return 'none'
 
 def prepare(mode, kp_id, orig_title, media_title, image):
-    search_kp_id = False 
+    search_kp_id = False
     if (not kp_id):
-        kp_id = get_kp_id(media_title, mode)
-        search_kp_id = True 
+        kp_id = get_kp_id(media_title, mode, _year_from_title(orig_title))
+        search_kp_id = True
     if (not kp_id):
         return None, "", "", ""
 
@@ -192,7 +207,7 @@ def process(kp_id, media_title, image):
     for li in list_li:
         engine = get_engine(li[1].getLabel())
         
-        li[0] = li[0] + ("&media_title=%s&image=%s&engine=%s" % ((urllib.parse.quote_plus(encode_("utf-8", media_title))) if (media_title != "") else "", image, engine))
+        li[0] = li[0] + ("&media_title=%s&image=%s&engine=%s" % ((urllib.parse.quote_plus(encode_("utf-8", media_title))) if (media_title != "") else "", urllib.parse.quote_plus(image or ""), engine))
         li[1].setArt({ 'thumb': image, 'icon' : image })
         if ("*T*" in li[1].getLabel()):
             title = li[1].getLabel().replace("*T*", media_title)
@@ -225,8 +240,124 @@ def show_hdvb(url, title):
 def show_collaps(url, title):
     return collaps.get_playlist(url)
 
-def show(url, title, media_title, image, engine):
-    manifest_links = {} 
+REYHOHO_ENGINES = ("alloha", "veoveo", "collaps", "vibix", "turbo")
+REYHOHO_REFERER = "https://reyhoho.fun/"
+
+
+def _encode_stream(stream):
+    payload = {
+        "url": stream.get("url") or "",
+        "manifest_type": stream.get("manifest_type") or "",
+        "headers": stream.get("headers") or {},
+        "manifest_headers": stream.get("manifest_headers") or {},
+        "isa_resolution": stream.get("isa_resolution") or "",
+        "label": stream.get("label") or "",
+        "audio": stream.get("audio") or "",
+    }
+    raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    return base64.urlsafe_b64encode(raw).decode("ascii")
+
+
+def _decode_stream(token):
+    raw = base64.urlsafe_b64decode(token.encode("ascii"))
+    return json.loads(raw.decode("utf-8"))
+
+
+def _add_play_item(stream, title, media_title, image):
+    label = stream.get("label") or str(stream.get("quality") or "")
+    base_title = title or media_title or ""
+    film_title = "[COLOR=lightgreen]%s[/COLOR] %s" % (label, base_title)
+    uri = sys.argv[0] + '?mode=play&stream=%s&title=%s&media_title=%s' % (
+        urllib.parse.quote_plus(_encode_stream(stream)),
+        urllib.parse.quote_plus(base_title),
+        urllib.parse.quote_plus(media_title or ""),
+    )
+    item = xbmcgui.ListItem(film_title)
+    item.setArt({'thumb': image, 'icon': image})
+    item.setInfo(type='Video', infoLabels={'title': film_title, 'label': film_title, 'plot': film_title})
+    item.setProperty('IsPlayable', 'true')
+    xbmcplugin.addDirectoryItem(HANDLE, uri, item, False)
+
+
+def show_reyhoho(url, title, media_title, image, engine, season=None, episode=None):
+    player = {"type": engine, "iframeUrl": url}
+
+    if (not season) and (not episode):
+        seasons = host_manager.get_reyhoho_seasons(player, referer=REYHOHO_REFERER)
+        if seasons:
+            is_single_movie = (
+                len(seasons) == 1
+                and str(seasons[0].get("number")) == "0"
+                and len(seasons[0].get("episodes") or []) == 1
+            )
+            if is_single_movie:
+                season = seasons[0].get("number")
+                episode = (seasons[0].get("episodes") or [])[0].get("number")
+            else:
+                for season_item in seasons:
+                    number = season_item.get("number")
+                    season_title = season_item.get("title") or ("Season %s" % number)
+                    uri = sys.argv[0] + '?mode=episodes&url=%s&engine=%s&season=%s&title=%s&media_title=%s&image=%s' % (
+                        urllib.parse.quote_plus(url), engine, number,
+                        urllib.parse.quote_plus(title or ""),
+                        urllib.parse.quote_plus(media_title or ""),
+                        urllib.parse.quote_plus(image or ""),
+                    )
+                    item = xbmcgui.ListItem(season_title)
+                    item.setArt({'thumb': image, 'icon': image})
+                    xbmcplugin.addDirectoryItem(HANDLE, uri, item, True)
+                xbmcplugin.setContent(HANDLE, 'seasons')
+                xbmcplugin.endOfDirectory(HANDLE, True)
+                return
+
+    streams = host_manager.get_reyhoho_streams(
+        player, season=season, episode=episode, referer=REYHOHO_REFERER
+    )
+    if not streams:
+        show_message("No video found")
+        xbmcplugin.endOfDirectory(HANDLE, True)
+        return
+
+    for stream in streams:
+        _add_play_item(stream, title, media_title, image)
+    xbmcplugin.setContent(HANDLE, 'movies')
+    xbmcplugin.endOfDirectory(HANDLE, True)
+
+
+def episodes(url, title, media_title, image, engine, season):
+    player = {"type": engine, "iframeUrl": url}
+    seasons = host_manager.get_reyhoho_seasons(player, referer=REYHOHO_REFERER)
+    season_data = None
+    for season_item in seasons or []:
+        if str(season_item.get("number")) == str(season):
+            season_data = season_item
+            break
+    if not season_data:
+        show_message("Season not found")
+        xbmcplugin.endOfDirectory(HANDLE, True)
+        return
+
+    for episode_item in season_data.get("episodes") or []:
+        number = episode_item.get("number")
+        episode_title = episode_item.get("title") or ("Episode %s" % number)
+        uri = sys.argv[0] + '?mode=show&url=%s&engine=%s&season=%s&episode=%s&title=%s&media_title=%s&image=%s' % (
+            urllib.parse.quote_plus(url), engine, season, number,
+            urllib.parse.quote_plus(title or ""),
+            urllib.parse.quote_plus(media_title or ""),
+            urllib.parse.quote_plus(image or ""),
+        )
+        item = xbmcgui.ListItem(episode_title)
+        item.setArt({'thumb': image, 'icon': image})
+        xbmcplugin.addDirectoryItem(HANDLE, uri, item, False)
+    xbmcplugin.setContent(HANDLE, 'episodes')
+    xbmcplugin.endOfDirectory(HANDLE, True)
+
+
+def show(url, title, media_title, image, engine, season=None, episode=None):
+    if engine in REYHOHO_ENGINES:
+        show_reyhoho(url, title, media_title, image, engine, season, episode)
+        return
+    manifest_links = {}
     subtitles = None
     if (not media_title):
         media_title = title
@@ -269,7 +400,65 @@ def show(url, title, media_title, image, engine):
         xbmcplugin.endOfDirectory(HANDLE, True)
 
 
-def play(url, direct):
+def _kodi_major():
+    try:
+        version = xbmc.getInfoLabel("System.BuildVersion") or ""
+        return int(version.split(".")[0])
+    except Exception:
+        return 19
+
+
+def play_stream(stream_token, title):
+    try:
+        stream = _decode_stream(stream_token)
+    except Exception as exc:
+        xbmc.log("kinopoisk.sc: bad stream token: %s" % exc, xbmc.LOGERROR)
+        xbmcplugin.setResolvedUrl(HANDLE, False, xbmcgui.ListItem())
+        return
+
+    url = stream.get("url") or ""
+    manifest_type = stream.get("manifest_type") or "hls"
+    headers = stream.get("headers") or {}
+    manifest_headers = stream.get("manifest_headers") or headers
+    item = xbmcgui.ListItem(path=url)
+    item.setContentLookup(False)
+    if manifest_type == "hls":
+        item.setMimeType("application/vnd.apple.mpegurl")
+    elif manifest_type == "mpd":
+        item.setMimeType("application/dash+xml")
+    else:
+        item.setMimeType("video/mp4")
+    if title:
+        item.setLabel(title)
+        item.setInfo(type="Video", infoLabels={"title": title})
+
+    use_isa = (
+        manifest_type in ("hls", "mpd")
+        and xbmc.getCondVisibility("System.HasAddon(inputstream.adaptive)")
+    )
+    if use_isa:
+        kodi_version = _kodi_major()
+        item.setProperty("inputstream", "inputstream.adaptive")
+        if kodi_version < 21:
+            item.setProperty("inputstream.adaptive.manifest_type", manifest_type)
+            item.setProperty("inputstream.adaptive.manifest_update_parameter", "full")
+        if headers:
+            item.setProperty("inputstream.adaptive.stream_headers", urllib.parse.urlencode(headers))
+        if manifest_headers and kodi_version >= 20:
+            item.setProperty("inputstream.adaptive.manifest_headers", urllib.parse.urlencode(manifest_headers))
+        isa_resolution = stream.get("isa_resolution")
+        if isa_resolution:
+            item.setProperty("inputstream.adaptive.stream_selection_type", "fixed-res")
+            item.setProperty("inputstream.adaptive.chooser_resolution_max", isa_resolution)
+            item.setProperty("inputstream.adaptive.chooser_resolution_secure_max", isa_resolution)
+
+    xbmcplugin.setResolvedUrl(HANDLE, True, item)
+
+
+def play(url, direct, stream=None, title=None):
+    if stream:
+        play_stream(stream, title)
+        return
     if (direct != 1) and ("m3u8" in url):
         url = ("http:" if (not (("http://" in url) or ("https://" in url))) else "") + url
         response = common.fetchPage({"link": url})
@@ -324,15 +513,20 @@ def main():
     image = urllib.parse.unquote_plus(PARAMS['image']) if 'image' in PARAMS else None
     direct = int(PARAMS['direct']) if 'direct' in PARAMS else None
     engine = PARAMS['engine'] if 'engine' in PARAMS else None
+    season = PARAMS['season'] if 'season' in PARAMS else None
+    episode = PARAMS['episode'] if 'episode' in PARAMS else None
+    stream = urllib.parse.unquote_plus(PARAMS['stream']) if 'stream' in PARAMS else None
 
     if (not mode) or (mode == "context") or (mode == "search"):
         main_(mode, kp_id, orig_title, media_title, image)
     elif mode == "process":
-        process(kp_id, media_title, image)    
+        process(kp_id, media_title, image)
     elif mode == "show":
-        show(url, title, media_title, image, engine)
+        show(url, title, media_title, image, engine, season, episode)
+    elif mode == "episodes":
+        episodes(url, title, media_title, image, engine, season)
     elif mode == "play":
-        play(url, direct)
+        play(url, direct, stream, title)
 
 if __name__ == '__main__':
     main()

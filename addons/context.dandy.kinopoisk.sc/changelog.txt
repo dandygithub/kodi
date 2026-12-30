@@ -1,3 +1,6 @@
+3.0.3
+[fix] Актуальный API yohoho (reyhoho.fun): поиск, плееры, сезоны/серии, потоки через inputstream.adaptive
+
 3.0.0
 [upd] Kodi 19
 
