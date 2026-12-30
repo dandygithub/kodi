@@ -75,7 +75,7 @@
   </extension>
 </addon>
 
-<addon id="context.dandy.mediainfo" name="Media Info" version="2.0.3" provider-name="dandy">
+<addon id="context.dandy.mediainfo" name="Media Info" version="2.0.4" provider-name="dandy">
   <requires>
     <import addon="xbmc.python" version="3.0.0"/>
   </requires>

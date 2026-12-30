@@ -1,3 +1,6 @@
+2.0.4
+[fix] Прямой вызов TMDB API (Bearer token extendedinfo) вместо внутреннего модуля themoviedb
+
 2.0.0
 [upd] Kodi 19 (Matrix)
 
