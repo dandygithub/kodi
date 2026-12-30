@@ -434,11 +434,16 @@ class AllohaResolver(object):
             })
         return _clean_subtitles(items)
 
+    def _origin(self, url):
+        match = re.match(r'^(https?://[^/?#]+)', url or '')
+        return match.group(1) if match else self.site
+
     def resolve(
         self, player, season=None, episode=None, quality=None,
         with_subtitles=True
     ):
         last_error = None
+        origin = self._origin(player.url)
         for attempt in range(3):
             try:
                 data = self._load(player.url)
@@ -467,7 +472,7 @@ class AllohaResolver(object):
                     'Accept': '*/*',
                     'Accept-Language': 'en-US,en;q=0.9',
                     'Referer': player.url,
-                    'Origin': self.site,
+                    'Origin': origin,
                     'X-Requested-With': 'XMLHttpRequest',
                     'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
                     'Borth': borth,
@@ -476,7 +481,7 @@ class AllohaResolver(object):
                     'Sec-Fetch-Site': 'same-origin',
                 }
                 response = data['session'].post(
-                    self.site + '/bnsi' + path + str(file_id),
+                    origin + '/bnsi' + path + str(file_id),
                     data=form,
                     headers=headers,
                     timeout=DEFAULT_TIMEOUT,
@@ -522,8 +527,8 @@ class AllohaResolver(object):
                     label = source.get('label') or 'Alloha'
                     base_headers = {
                         'User-Agent': USER_AGENT_FIREFOX,
-                        'Referer': self.site + '/',
-                        'Origin': self.site,
+                        'Referer': origin + '/',
+                        'Origin': origin,
                         'Authorizations': 'Bearer %s' % ALLOHA_GUARD,
                     }
                     manifest_headers = dict(base_headers)

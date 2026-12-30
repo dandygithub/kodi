@@ -1,184 +1,253 @@
 #!/usr/bin/python
-# Writer (c) 2012, MrStealth
-# Rev. 1.0.2
 # -*- coding: utf-8 -*-
+# iPlayer.fm -> zvuki.me
 
-import os, sys, urllib.request, urllib.parse, urllib.error, urllib.request, urllib.error, urllib.parse
-import socket
-import xbmc, xbmcplugin,xbmcgui,xbmcaddon
-import json, XbmcHelpers
-import Translit as translit
+import html
+import json
+import os
+import re
+import sys
+import urllib.parse
 
-socket.setdefaulttimeout(20)
+import requests
+import xbmc
+import xbmcaddon
+import xbmcgui
+import xbmcplugin
 
-translit = translit.Translit()
-common = XbmcHelpers
+try:
+    import Translit as translit_module
+except Exception:
+    translit_module = None
+
+USER_AGENT = (
+    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) '
+    'AppleWebKit/537.36 (KHTML, like Gecko) '
+    'Chrome/134.0.0.0 Safari/537.36'
+)
 
 
 class iPlayer():
+
     def __init__(self):
         self.id = 'plugin.audio.iplayer.fm'
         self.addon = xbmcaddon.Addon(self.id)
         self.icon = self.addon.getAddonInfo('icon')
+        self.fanart = self.addon.getAddonInfo('fanart')
         self.path = self.addon.getAddonInfo('path')
         self.profile = self.addon.getAddonInfo('profile')
-
-        self.language = self.addon.getLocalizedString
         self.handle = int(sys.argv[1])
-        self.url = 'https://zvyki.com'
+        self.params = sys.argv[2] if len(sys.argv) > 2 else ''
+        self.base_url = 'https://zvuki.me'
+        self.session = requests.Session()
+        self.session.headers.update({
+            'User-Agent': USER_AGENT,
+            'Accept-Language': 'ru-RU,ru;q=0.9,en-US;q=0.8,en;q=0.7',
+        })
+        self.translit = None
+        if translit_module is not None:
+            try:
+                self.translit = translit_module.Translit()
+            except Exception:
+                self.translit = None
 
-        self.icover = os.path.join(self.path, 'resources/icons/cover.png')
-        self.inext = os.path.join(self.path, 'resources/icons/next.png')
+    def log(self, message, level=xbmc.LOGDEBUG):
+        try:
+            xbmc.log('[%s] %s' % (self.id, message), level)
+        except Exception:
+            pass
 
-    def init(self):
-        params = common.getParameters(sys.argv[2])
-        mode = url  = None
+    def notify(self, message):
+        try:
+            xbmcgui.Dialog().notification(
+                'iPlayer.fm', message, xbmcgui.NOTIFICATION_ERROR, 5000
+            )
+        except Exception:
+            pass
 
-        mode = params['mode'] if 'mode' in params else None
-        url = urllib.parse.unquote_plus(params['url']) if 'url' in params else None
+    def parse_params(self):
+        query = self.params.split('?', 1)[1] if '?' in self.params else ''
+        parsed = urllib.parse.parse_qs(query)
+        return {key: values[-1] for key, values in parsed.items() if values}
 
-        if mode == 'play':
-            self.play(url)
-        if mode == 'playlist':
-            self.getPlaylist(url)
-        if mode == 'genres':
-            self.listGenres()
-        if mode == 'search':
-            self.search()
-        elif mode is None:
-            self.main()
+    def make_uri(self, mode, **params):
+        params['mode'] = mode
+        return sys.argv[0] + '?' + urllib.parse.urlencode(params)
+
+    def get_text(self, path):
+        url = path if path.startswith('http') else self.base_url + path
+        try:
+            response = self.session.get(url, timeout=30)
+            if response.status_code != 200:
+                self.log('HTTP %s %s' % (response.status_code, url))
+                return None
+            return response.text
+        except Exception as exc:
+            self.log('request error %s: %s' % (url, exc))
+            return None
+
+    def abs_url(self, url):
+        url = html.unescape((url or '').strip())
+        if url.startswith('//'):
+            return 'https:' + url
+        if url.startswith('/'):
+            return self.base_url + url
+        return url
+
+    def add_folder(self, label, uri, image=None):
+        item = xbmcgui.ListItem(label)
+        image = image or self.icon
+        item.setArt({'thumb': image, 'icon': image, 'fanart': self.fanart})
+        xbmcplugin.addDirectoryItem(self.handle, uri, item, True)
+
+    def add_track(self, track):
+        audio_url = self.abs_url(track.get('audioUrl'))
+        if not audio_url:
+            return
+        title = track.get('title') or ''
+        artist = track.get('artist') or ''
+        label = '%s - %s' % (artist, title) if artist else title
+        uri = self.make_uri('play', url=audio_url)
+        item = xbmcgui.ListItem(label)
+        item.setArt({'thumb': self.icon, 'icon': self.icon, 'fanart': self.fanart})
+        item.setProperty('IsPlayable', 'true')
+        item.setProperty('mimetype', 'audio/mpeg')
+        info = {
+            'title': title,
+            'artist': artist,
+            'album': track.get('album') or '',
+            'genre': 'zvuki.me',
+        }
+        duration = track.get('duration')
+        if isinstance(duration, (int, float)):
+            info['duration'] = int(duration)
+        year = track.get('year')
+        if isinstance(year, int):
+            info['year'] = year
+        item.setInfo('music', info)
+        xbmcplugin.addDirectoryItem(self.handle, uri, item, False)
+
+    def parse_tracks(self, text):
+        tracks = []
+        seen = set()
+        for raw in re.findall(r'data-t="([^"]+)"', text or ''):
+            try:
+                data = json.loads(html.unescape(raw))
+            except Exception:
+                continue
+            if not isinstance(data, dict):
+                continue
+            track_id = data.get('id')
+            if track_id in seen:
+                continue
+            seen.add(track_id)
+            tracks.append(data)
+        return tracks
+
+    def end(self, content='songs'):
+        xbmcplugin.setContent(self.handle, content)
+        xbmcplugin.endOfDirectory(self.handle, True)
 
     def main(self):
-        uri = sys.argv[0] + '?mode=%s' % ('search')
-        item = xbmcgui.ListItem('[COLOR=FF00FF00]%s[/COLOR]' % self.language(1000))
-        item.setArt({ 'thumb': self.icon, 'icon' : self.icon })
-        xbmcplugin.addDirectoryItem(self.handle, uri, item, True)
-
-        uri = sys.argv[0] + '?mode=%s' % ('genres')
-        item = xbmcgui.ListItem('[COLOR=FF00FFF0]%s[/COLOR]' % self.language(4003))
-        item.setArt({ 'thumb': self.icon, 'icon' : self.icon })
-        xbmcplugin.addDirectoryItem(self.handle, uri, item, True)
-
-        uri = sys.argv[0] + '?mode=%s&url=%s' % ('playlist', self.url + '/random')
-        item = xbmcgui.ListItem('[COLOR=FF00FFF0]%s[/COLOR]' % self.language(4004))
-        item.setArt({ 'thumb': self.icon, 'icon' : self.icon })
-        xbmcplugin.addDirectoryItem(self.handle, uri, item, True)
-
-        self.getPlaylist(self.url + '/top/page/2/')
-
-    def getPlaylist(self, url):
+        params = self.parse_params()
+        mode = params.get('mode')
         try:
-            page = common.fetchPage({"link": url})
-        except Exception:
-            page = {"status": 0}
-        if page.get("status") != 200 or not page.get("content"):
-            xbmcplugin.endOfDirectory(self.handle, True)
+            if mode == 'search':
+                self.search(params.get('keyword'))
+            elif mode == 'new':
+                self.list_page('/new')
+            elif mode == 'top':
+                self.list_page('/top/100')
+            elif mode == 'genres':
+                self.list_genres()
+            elif mode == 'genre':
+                self.list_page(params.get('url'))
+            elif mode == 'play':
+                self.play(params.get('url'))
+            else:
+                self.menu()
+        except Exception as exc:
+            import traceback
+            self.log(traceback.format_exc(), xbmc.LOGERROR)
+            self.notify('Ошибка: %s' % exc)
+
+    def menu(self):
+        self.add_folder('[COLOR=FF00FF00]Поиск[/COLOR]', self.make_uri('search'))
+        self.add_folder('[COLOR=FF00FFF0]Новинки[/COLOR]', self.make_uri('new'))
+        self.add_folder('[COLOR=FF00FFF0]Популярное[/COLOR]', self.make_uri('top'))
+        self.add_folder('[COLOR=FF00FFF0]Жанры[/COLOR]', self.make_uri('genres'))
+        self.end('files')
+
+    def list_page(self, url):
+        text = self.get_text(url)
+        if not text:
+            self.notify('Не удалось загрузить список')
+            self.end()
             return
-        player_block = common.parseDOM(page["content"].decode("utf-8", "replace"), "div", attrs={"class": "player_block"})
-        titles_h1 = common.parseDOM(player_block, "h1", attrs={"class": "player_block-title"})
-        if not player_block or not titles_h1:
-            xbmcplugin.endOfDirectory(self.handle, True)
+        tracks = self.parse_tracks(text)
+        for track in tracks:
+            self.add_track(track)
+        if not tracks:
+            self.notify('Треки не найдены')
+        self.end()
+
+    def list_genres(self):
+        text = self.get_text('/genres/')
+        if not text:
+            self.notify('Не удалось загрузить жанры')
+            self.end('files')
             return
-        playlist_title = titles_h1[0]
-        playlist = common.parseDOM(player_block, "ul", attrs={"id": "playlist"})
+        seen = set()
+        for match in re.finditer(
+            r'<a[^>]+href="(/genres/[^"]+)"[^>]*>(.*?)</a>', text, re.S
+        ):
+            href = html.unescape(match.group(1))
+            label = re.sub(r'<[^>]+>', '', match.group(2)).strip()
+            if not label or href in seen:
+                continue
+            seen.add(href)
+            self.add_folder(label, self.make_uri('genre', url=href))
+        self.end('files')
 
-        tracks = common.parseDOM(playlist, "li", attrs={"class" : "track"})
-        titles = common.parseDOM(tracks, "div", attrs={"class": "playlist-title"})
-        links  = common.parseDOM(playlist, "li", attrs={"class" : "track"}, ret="data-mp3")
-        durations = common.parseDOM(playlist, "li", attrs={"class": "track"}, ret="data-duration")
+    def getUserInput(self):
+        keyboard = xbmc.Keyboard('', 'Поиск музыки')
+        keyboard.doModal()
+        if keyboard.isConfirmed():
+            keyword = keyboard.getText().strip()
+            if keyword:
+                if self.addon.getSetting('translit') == 'true' and self.translit:
+                    keyword = self.translit.rus(keyword)
+                return keyword
+        return None
 
-        navigation = common.parseDOM(player_block, "li", attrs={"class": "listalka1-l"})
-
-        for i, title in enumerate(titles):
-            artist = self.beautify(common.parseDOM(title, "a")[0])
-            song   = self.beautify(common.parseDOM(title, "a")[1])
-
-            uri = sys.argv[0] + '?mode=%s&url=%s' % ('play', urllib.parse.quote_plus(links[i]))
-            item = xbmcgui.ListItem("%s - %s" % (song, artist))
-            item.setArt({ 'thumb': self.icover, 'icon' : self.icover })
-            item.setProperty('IsPlayable', 'true')
-            item.setProperty('mimetype', 'audio/mpeg')
-
-            item.setInfo(
-                type='music',
-                infoLabels={
-                    'title': song,
-                    'artist': artist,
-                    'album': self.beautify(playlist_title),
-                    'genre': 'iplayer.fm',
-                    'duration': self.duration(durations[i])
-                }
-            )
-
-            xbmcplugin.addDirectoryItem(self.handle, uri, item, False)
-
-        if navigation:
-            self.navigation('playlist', url)
-
-        xbmcplugin.endOfDirectory(self.handle, True)
-
-    def navigation(self, mode, url):
-        if 'page' in url:
-            page = int(url[-2:].replace('/', ''))+1
-            link = "%s%d/" % (url[:-2], page)
-        else:
-            link = url + '/page/2/'
-
-        uri = sys.argv[0] + '?mode=%s&url=%s' % (mode, urllib.parse.quote_plus(link))
-        item = xbmcgui.ListItem('[COLOR=orange]%s[/COLOR]' % self.language(10000))
-        item.setArt({ 'thumb': self.inext, 'icon' : self.inext })
-        xbmcplugin.addDirectoryItem(self.handle, uri, item, True)
-
-    def listGenres(self):
-        page = common.fetchPage({"link": self.url})
-        styles = common.parseDOM(page["content"].decode("utf-8"), "ul", attrs={"id": "music_styles"})
-
-        genres = common.parseDOM(styles, "a")
-        links = common.parseDOM(styles, "a", ret="href")
-
-        for i, genre in enumerate(genres):
-            if (links[i] != "/"):
-                uri = sys.argv[0] + '?mode=%s&url=%s' % ('playlist', urllib.parse.quote(self.url + links[i]))
-                item = xbmcgui.ListItem(genre)
-                item.setArt({ 'thumb': self.icon, 'icon' : self.icon })
-                xbmcplugin.addDirectoryItem(self.handle, uri, item, True)
-
-        xbmcplugin.endOfDirectory(self.handle, True)
+    def search(self, keyword):
+        if not keyword:
+            keyword = self.getUserInput()
+        if not keyword:
+            return
+        url = '/search?' + urllib.parse.urlencode({'q': keyword})
+        text = self.get_text(url)
+        if not text:
+            self.notify('Ошибка поиска')
+            self.end()
+            return
+        tracks = self.parse_tracks(text)
+        for track in tracks:
+            self.add_track(track)
+        if not tracks:
+            self.notify('Ничего не найдено')
+        self.end()
 
     def play(self, url):
-        print("*** play URL %s" % url)
+        if not url:
+            xbmcplugin.setResolvedUrl(self.handle, False, xbmcgui.ListItem())
+            return
+        url = self.abs_url(url)
         item = xbmcgui.ListItem(path=url)
-        item.setArt({ 'thumb': self.icover, 'icon' : self.icover })
-        item.setProperty('mimetype', 'audio/mpeg')
+        item.setMimeType('audio/mpeg')
+        item.setContentLookup(False)
         xbmcplugin.setResolvedUrl(self.handle, True, item)
-
-    def search(self):
-        query = common.getUserInput(self.language(1000), "")
-
-        if query:
-            if self.addon.getSetting('translit') == 'true':
-                print("Module translit enabled")
-            try:
-                keyword = translit.rus(query)
-            except Exception:
-                keyword = query
-
-        url = self.url + "/q/" + urllib.parse.quote_plus(keyword.decode("utf-8"))
-        self.getPlaylist(url)
-
-    # HELPERS
-    def beautify(self, string):
-        return common.stripTags(string).replace('&quot;', '').replace('&amp;', '&').capitalize()
-
-    def duration(self, time):
-        return int(time)/1000
-
-    def showErrorMessage(self, msg):
-        xbmc.executebuiltin("XBMC.Notification(%s,%s, %s)" % ("ERROR", msg, str(10*1000)))
-
-    def encode(self, string):
-        return string.encode('utf-8')
 
 
 plugin = iPlayer()
-plugin.init()
+plugin.main()
