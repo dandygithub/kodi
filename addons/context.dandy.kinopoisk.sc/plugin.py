@@ -204,11 +204,12 @@ def process(kp_id, media_title, image):
         return
     list_li = []
     list_li = search.process(kp_id)
-    
+    kind = sc_yohoho.get_movie(kp_id).get("type") or ""
+
     for li in list_li:
         engine = get_engine(li[1].getLabel())
-        
-        li[0] = li[0] + ("&media_title=%s&image=%s&engine=%s" % ((urllib.parse.quote_plus(encode_("utf-8", media_title))) if (media_title != "") else "", urllib.parse.quote_plus(image or ""), engine))
+
+        li[0] = li[0] + ("&media_title=%s&image=%s&engine=%s&kind=%s" % ((urllib.parse.quote_plus(encode_("utf-8", media_title))) if (media_title != "") else "", urllib.parse.quote_plus(image or ""), engine, urllib.parse.quote_plus(kind)))
         li[1].setArt({ 'thumb': image, 'icon' : image })
         if ("*T*" in li[1].getLabel()):
             title = li[1].getLabel().replace("*T*", media_title)
@@ -285,10 +286,12 @@ def _add_play_item(stream, title, media_title, image):
     xbmcplugin.addDirectoryItem(HANDLE, uri, item, False)
 
 
-def show_reyhoho(url, title, media_title, image, engine, season=None, episode=None):
+def show_reyhoho(url, title, media_title, image, engine, season=None, episode=None, kind=None):
     player = {"type": engine, "iframeUrl": url}
 
-    if (not season) and (not episode):
+    is_film = (kind or "").lower() == "film"
+
+    if (not season) and (not episode) and (not is_film):
         seasons = host_manager.get_reyhoho_seasons(player, referer=REYHOHO_REFERER)
         if seasons:
             is_single_movie = (
@@ -363,9 +366,9 @@ def episodes(url, title, media_title, image, engine, season):
     xbmcplugin.endOfDirectory(HANDLE, True)
 
 
-def show(url, title, media_title, image, engine, season=None, episode=None):
+def show(url, title, media_title, image, engine, season=None, episode=None, kind=None):
     if engine in REYHOHO_ENGINES:
-        show_reyhoho(url, title, media_title, image, engine, season, episode)
+        show_reyhoho(url, title, media_title, image, engine, season, episode, kind)
         return
     manifest_links = {}
     subtitles = None
@@ -526,13 +529,14 @@ def main():
     season = PARAMS['season'] if 'season' in PARAMS else None
     episode = PARAMS['episode'] if 'episode' in PARAMS else None
     stream = urllib.parse.unquote_plus(PARAMS['stream']) if 'stream' in PARAMS else None
+    kind = urllib.parse.unquote_plus(PARAMS['kind']) if 'kind' in PARAMS else None
 
     if (not mode) or (mode == "context") or (mode == "search"):
         main_(mode, kp_id, orig_title, media_title, image)
     elif mode == "process":
         process(kp_id, media_title, image)
     elif mode == "show":
-        show(url, title, media_title, image, engine, season, episode)
+        show(url, title, media_title, image, engine, season, episode, kind)
     elif mode == "episodes":
         episodes(url, title, media_title, image, engine, season)
     elif mode == "play":

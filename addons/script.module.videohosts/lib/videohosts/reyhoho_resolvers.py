@@ -511,8 +511,12 @@ class AllohaResolver(object):
                         time.sleep(1.0)
                     continue
                 edge_hash, playlist_hash = get_alloha_hashes(
-                    payload.get('pnr'), payload.get('pnk'), timeout=2.0
+                    payload.get('pnr'), payload.get('pnk'), timeout=6.0
                 )
+                if not edge_hash and not playlist_hash:
+                    edge_hash, playlist_hash = get_alloha_hashes(
+                        payload.get('pnr'), payload.get('pnk'), timeout=6.0
+                    )
                 manifest_controls = playlist_hash or pnc[0]
                 stream_controls = edge_hash or pnc[0]
                 source_quality = (
