@@ -264,6 +264,11 @@ def _decode_stream(token):
     return json.loads(raw.decode("utf-8"))
 
 
+def _is_stream_url(url):
+    url = (url or "").strip()
+    return url.startswith("http://") or url.startswith("https://")
+
+
 def _add_play_item(stream, title, media_title, image):
     label = stream.get("label") or str(stream.get("quality") or "")
     base_title = title or media_title or ""
@@ -314,6 +319,10 @@ def show_reyhoho(url, title, media_title, image, engine, season=None, episode=No
     streams = host_manager.get_reyhoho_streams(
         player, season=season, episode=episode, referer=REYHOHO_REFERER
     )
+    streams = [
+        stream for stream in (streams or [])
+        if _is_stream_url(stream.get("url"))
+    ]
     if not streams:
         show_message("No video found")
         xbmcplugin.endOfDirectory(HANDLE, True)

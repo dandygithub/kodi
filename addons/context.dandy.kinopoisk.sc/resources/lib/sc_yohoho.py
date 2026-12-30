@@ -5,6 +5,8 @@ import urllib.request, urllib.parse, urllib.error
 import xbmc
 import xbmcgui
 
+from videohosts import reyhoho_resolvers
+
 API_BASE = "https://api.reyhoho.fun"
 SITE_REFERER = "https://reyhoho.fun/"
 USER_AGENT = (
@@ -52,14 +54,24 @@ def get_players(kp_id):
     return (payload or {}).get("data") or []
 
 
+def _is_playable_player(player):
+    ptype = (player.get("type") or "").strip()
+    iframe = (player.get("iframeUrl") or "").strip()
+    if not ptype or not iframe:
+        return False
+    if not (iframe.startswith("http://") or iframe.startswith("https://")):
+        return False
+    return reyhoho_resolvers.get_resolver(ptype) is not None
+
+
 def process(kp_id):
     list_li = []
     xbmc.log("yohoho:kp_id=" + str(kp_id))
     for player in get_players(kp_id):
+        if not _is_playable_player(player):
+            continue
         ptype = (player.get("type") or "").strip()
         iframe = (player.get("iframeUrl") or "").strip()
-        if not ptype or not iframe:
-            continue
         title = "[COLOR=orange][yohoho.%s][/COLOR] *T*" % ptype
         uri = sys.argv[0] + "?mode=show&url={0}".format(urllib.parse.quote_plus(iframe))
         item = xbmcgui.ListItem(title)
