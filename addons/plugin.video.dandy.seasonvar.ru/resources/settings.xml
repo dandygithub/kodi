@@ -15,7 +15,7 @@
     <setting type="bool" id="united_search" visible="false"
              default="true" />
     <setting type="text" id="us_command" visible="false"
-             default="mode=search&keyword=" />
+             default="mode=search&amp;keyword=" />
     <setting id="begin_render_type" type="labelenum" label="30204"
              values="paused|history|new|popular|newest|bydate|wishlist"
              default="new"/>

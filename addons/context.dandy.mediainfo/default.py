@@ -8,7 +8,7 @@ import xbmcgui
 import re
 import sys, os
 import urllib.request, urllib.parse, urllib.error
-import simplejson as json
+import json
 
 sys.path.append(os.path.dirname(__file__)+ '/../script.extendedinfo')
 sys.path.append(os.path.dirname(__file__)+ '/../script.extendedinfo/resources')
@@ -26,7 +26,10 @@ try:
     sys.path.append(os.path.dirname(__file__)+ '/../script.module.kodi-six/libs')
 except:
     pass
-import themoviedb as tmdb
+try:
+    import themoviedb as tmdb
+except Exception:
+    tmdb = None
 
 ID = "context.dandy.mediainfo"
 ADDON = xbmcaddon.Addon(ID)
@@ -247,7 +250,21 @@ def encode_(param):
         return param
 
 def show_message(msg):
-    xbmc.executebuiltin("XBMC.Notification(%s, %s, %s)" % ("ERROR", msg, str(5 * 1000)))
+    xbmc.executebuiltin("Notification(%s, %s, %s)" % ("ERROR", msg, str(5 * 1000)))
+
+
+def show_fallback_info():
+    labels = [
+        'Title', 'OriginalTitle', 'Year', 'Genre', 'Rating', 'Plot',
+        'Director', 'Cast', 'Studio', 'Country', 'Duration', 'Tagline'
+    ]
+    lines = []
+    for label in labels:
+        value = xbmc.getInfoLabel('ListItem.%s' % label)
+        if value:
+            lines.append('%s: %s' % (label, value))
+    title = xbmc.getInfoLabel('ListItem.Title') or 'Media Info'
+    xbmcgui.Dialog().textviewer(title, '\n'.join(lines) or 'Нет данных')
 
 
 def main():
@@ -277,6 +294,10 @@ def main():
         return
     elif mode == "youtube":
         xbmc.executebuiltin("RunScript(script.extendedinfo,info=youtubebrowser,id=%s)" % encode_((decode_(_title_) + " " + _year_ + " " + (_media_type_ if _media_type_ != "none" else "")).strip()))
+        return
+
+    if tmdb is None or not xbmc.getCondVisibility("System.HasAddon(script.extendedinfo)"):
+        show_fallback_info()
         return
 
     _movie_id_ = get_media_meta_movie_id()

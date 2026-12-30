@@ -135,24 +135,31 @@ GENRES = {"all": "Музыка всех жанров",
 def get_image(image):
     if not image:
         return 'https://music.yandex.ru/blocks/common/default.200x200.png'
-    return 'https://' + image.replace('%%', 'orig')
+    image = image.replace('%%', 'orig')
+    if image.startswith('//'):
+        return 'https:' + image
+    if image.startswith('http'):
+        return image
+    return 'https://' + image
 
 
 def get_artists(obj):
-    return ', '.join(artist.get('name', '') for artist in obj['artists'])
+    artists = obj.get('artists') or []
+    return ', '.join(artist.get('name', '') for artist in artists if isinstance(artist, dict))
 
 
 def get_labels(obj):
-    return ', '.join(label['name'] for label in obj['labels'])
+    labels = obj.get('labels') or []
+    return ', '.join(label.get('name', '') for label in labels if isinstance(label, dict))
 
 
 def get_genre(obj, multiply=False):
     if multiply:
         genres_list = []
-        for genre in obj:
+        for genre in obj or []:
             genres_list.append(GENRES.get(genre, genre))
         return ', '.join(genres_list)
-    genre = obj.get('genre')
+    genre = obj.get('genre') if isinstance(obj, dict) else None
     return GENRES.get(genre, genre)
 
 
@@ -161,9 +168,13 @@ def get_duration(obj):
 
 
 class AbstractYandexModel(object):
-    url = 'https://music.yandex.ru'
-    default_params = {'lang': 'ru'}
-    default_headers = {'User-Agent': "Mozilla/5.0 (Windows NT 6.2; WOW64; rv:40.0) Gecko/20100101 Firefox/40.0", "Referer" : url}
+    url = 'https://api.music.yandex.net'
+    default_params = {}
+    default_headers = {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36',
+        'X-Yandex-Music-Client': 'YandexMusicWeb/2.0',
+        'Referer': 'https://music.yandex.ru/',
+    }
     session = None
 
     def __init__(self):
@@ -196,12 +207,22 @@ class AbstractYandexModel(object):
         return cookies.get('yandex_login') != None
 
     def make_response(self, url, params=None, data=None, cookies=None, headers={}):
-        if params:
-            params.update(**self.default_params)
-
-        headers.update(**self.default_headers)
-
-        return AbstractYandexModel.session.get(self.url + url, params=params, data=data, cookies=cookies, headers=headers).json()
+        params = dict(params or {})
+        params.update(**self.default_params)
+        request_headers = dict(self.default_headers)
+        request_headers.update(headers or {})
+        response = AbstractYandexModel.session.get(
+            self.url + url,
+            params=params,
+            data=data,
+            cookies=cookies,
+            headers=request_headers,
+            timeout=30,
+        )
+        try:
+            return response.json()
+        except ValueError:
+            return {}
 
     def __getattr__(self, item):
         return self.body.get(item)
@@ -225,10 +246,8 @@ class Album(AbstractYandexModel):
         return get_genre(self.body)
 
     def connect(self):
-        params = {
-            'album': self.id,
-        }
-        return self.make_response('/handlers/album.jsx', params=params)
+        response = self.make_response('/albums/%s/with-tracks' % self.id)
+        return response.get('result', {})
 
 
 class Playlist(AbstractYandexModel):
@@ -239,14 +258,11 @@ class Playlist(AbstractYandexModel):
 
     @property
     def image(self):
-        return get_image(self.body['playlist']['cover']['uri'])
+        return get_image(self.body.get('ogImage'))
 
     def connect(self):
-        params = {
-            'owner': self.owner_id,
-            'kinds': self.id
-        }
-        return self.make_response('/handlers/playlist.jsx', params=params)
+        response = self.make_response('/users/%s/playlists/%s' % (self.owner_id, self.id))
+        return response.get('result', {})
 
 
 class Track(AbstractYandexModel):
@@ -257,29 +273,30 @@ class Track(AbstractYandexModel):
         super(Track, self).__init__()
 
     def connect(self):
-        headers = {
-            'X-Retpath-Y': '%s/album/%s' % (self.url, self.album_id),
-        }
-        if self.own:
-            url = '/api/v2.1/handlers/track/%s/web-own_playlists-playlist-track-saved/download/m?hq=1' % (self.id)
-        else:
-            url = '/api/v2.1/handlers/track/%s:%s/web-album-track-track-main/download/m?hq=1' % (self.id, self.album_id)
-        return self.make_response(url, headers=headers)
+        response = self.make_response('/tracks/%s/download-info' % self.id)
+        return response.get('result') or []
 
     @property
     def mp3(self):
-        uri = self.body['src']
-        uri = 'https:' + uri if uri[:2] == '//' else uri
-
-        response = requests.get(uri)
-
-        tree = ElementTree.fromstring(response.content)
-        return 'http://%s/get-mp3/%s/%s%s?track-id=%s&region=225&from=service-search' % (
-            tree.find('.host').text,
-            tree.find('.s').text,
-            tree.find('.ts').text,
-            tree.find('.path').text,
-            self.id,
+        info = self.body
+        if isinstance(info, list):
+            info = info[0] if info else {}
+        if not isinstance(info, dict):
+            return ''
+        uri = info.get('downloadInfoUrl')
+        if not uri:
+            return ''
+        response = requests.get(uri, headers=self.default_headers, timeout=30)
+        try:
+            tree = ElementTree.fromstring(response.content)
+            host = tree.find('.//host').text
+            path = tree.find('.//path').text
+            ts = tree.find('.//ts').text
+            s = tree.find('.//s').text
+        except Exception:
+            return ''
+        return 'https://%s/get-mp3/%s/%s%s?track-id=%s' % (
+            host, s, ts, path, self.id,
         )
 
 
@@ -289,11 +306,8 @@ class Artist(AbstractYandexModel):
         super(Artist, self).__init__()
 
     def connect(self):
-        params = {
-            'artist': self.artist_id,
-            'what': 'albums'
-        }
-        return self.make_response('/handlers/artist.jsx', params=params)
+        response = self.make_response('/artists/%s' % self.artist_id)
+        return response.get('result', {})
 
 
 class YandexMusic(AbstractYandexModel):
@@ -301,42 +315,31 @@ class YandexMusic(AbstractYandexModel):
         pass
 
     def main(self, what, **kwargs):
-        params = {
-            'what': what
-        }
-        params.update(kwargs)
-
-        return self.make_response('/handlers/main.jsx', params=params)
+        blocks = {
+            'new-playlists': 'new-playlists',
+            'new-releases': 'new-releases',
+            'chart': 'chart',
+        }.get(what, what)
+        response = self.make_response('/landing3', params={'blocks': blocks})
+        return response.get('result', {})
 
     def get_albums(self, ids):
-        params = {
-            'albumIds': ','.join(map(str, ids))
-        }
-        return self.make_response('/handlers/albums.jsx', params=params)
+        return self.make_response('/albums', params={'album-ids': ','.join(map(str, ids))}).get('result', [])
 
     def get_playlists(self, ids):
-        data = {
-            'ids': ','.join(map(str, ids))
-        }
-        return self.make_response('/handlers/playlists-enchanced.jsx', data=data)
+        return []
 
     def search(self, text, search_type='all'):
-        params = {
+        response = self.make_response('/search', params={
             'text': text,
-            'type': search_type
-        }
-        return self.make_response('/handlers/music-search.jsx', params=params)
+            'type': search_type or 'all',
+            'page': 0,
+            'limit': 50,
+        })
+        return response.get('result', {})
 
     def library(self, owner, filter_name):
-        params = {
-            'owner': owner,
-            'filter': filter_name,
-            'likeFilter': 'favorite',
-        }
-        return self.make_response('/handlers/library.jsx', params=params)
+        return {}
 
     def feeds(self, owner):
-        cookies = {
-            'yandex_login': owner,
-        }
-        return self.make_response('/handlers/feed.jsx', cookies=cookies)
+        return {}

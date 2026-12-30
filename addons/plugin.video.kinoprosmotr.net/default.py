@@ -105,10 +105,16 @@ class Kinoprosmotr():
     def getCategoryItems(self, url, page):
         print("*** Get category items %s" % url)
         page_url = "%s/page/%s/" % (url, str(int(page)))
-        response = common.fetchPage({"link": page_url})
+        pagenav = []
         items = 0
+        try:
+            response = common.fetchPage({"link": page_url})
+        except Exception as e:
+            self.log("getCategoryItems error: %s" % e)
+            response = {"status": 0}
+        status = response.get("status") if isinstance(response, dict) else 0
 
-        if response["status"] == 200:
+        if status == 200:
             content = common.parseDOM(response["content"].decode("cp1251"), "div", attrs={"id": "page_content"})
             movie = common.parseDOM(content, "div", attrs={"class": "movie_teaser clearfix"})
 
@@ -158,7 +164,7 @@ class Kinoprosmotr():
                 xbmcplugin.addDirectoryItem(self.handle, uri, item, True)
 
         else:
-            self.showErrorMessage("getCategoryItems(): Bad response status%s" % response["status"])
+            self.showErrorMessage("getCategoryItems(): Bad response status%s" % status)
 
         if pagenav and not items < 10:
             uri = sys.argv[0] + '?mode=%s&url=%s&page=%s' % ("category", url, str(int(page) + 1))

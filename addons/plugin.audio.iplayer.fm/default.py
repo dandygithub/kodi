@@ -4,9 +4,12 @@
 # -*- coding: utf-8 -*-
 
 import os, sys, urllib.request, urllib.parse, urllib.error, urllib.request, urllib.error, urllib.parse
+import socket
 import xbmc, xbmcplugin,xbmcgui,xbmcaddon
 import json, XbmcHelpers
 import Translit as translit
+
+socket.setdefaulttimeout(20)
 
 translit = translit.Translit()
 common = XbmcHelpers
@@ -64,10 +67,19 @@ class iPlayer():
         self.getPlaylist(self.url + '/top/page/2/')
 
     def getPlaylist(self, url):
-        page = common.fetchPage({"link": url})
-        player_block = common.parseDOM(page["content"].decode("utf-8"), "div", attrs={"class": "player_block"})
-
-        playlist_title = common.parseDOM(player_block, "h1", attrs = { "class": "player_block-title" })[0]
+        try:
+            page = common.fetchPage({"link": url})
+        except Exception:
+            page = {"status": 0}
+        if page.get("status") != 200 or not page.get("content"):
+            xbmcplugin.endOfDirectory(self.handle, True)
+            return
+        player_block = common.parseDOM(page["content"].decode("utf-8", "replace"), "div", attrs={"class": "player_block"})
+        titles_h1 = common.parseDOM(player_block, "h1", attrs={"class": "player_block-title"})
+        if not player_block or not titles_h1:
+            xbmcplugin.endOfDirectory(self.handle, True)
+            return
+        playlist_title = titles_h1[0]
         playlist = common.parseDOM(player_block, "ul", attrs={"id": "playlist"})
 
         tracks = common.parseDOM(playlist, "li", attrs={"class" : "track"})

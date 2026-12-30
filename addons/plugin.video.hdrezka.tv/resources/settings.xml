@@ -9,7 +9,7 @@
         <setting id="show_description" type="bool" label="Get media description" default="true" />
         <setting id="use_atl_names" type="bool" label="Use titles for 'Add To Lib'" default="false" />
         <setting type="bool" id="united_search" visible="false" default="true" />
-        <setting type="text" id="us_command" visible="false" default="mode=search&keyword=" />
+        <setting type="text" id="us_command" visible="false" default="mode=search&amp;keyword=" />
     </category>
     <category label="Authorization">
         <setting id="username" type="text" label="Username" />

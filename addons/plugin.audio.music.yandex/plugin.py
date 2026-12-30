@@ -105,14 +105,16 @@ def get_playlist_list(playlists):
         if playlist.get('error'):
             continue
 
+        owner = playlist.get('owner') or {}
+        owner_name = owner.get('name') or 'Яндекс Музыка'
         li = xbmcgui.ListItem(
-            "[COLOR=FF00FFF0]%s[/COLOR] - %s" % (playlist['owner']['name'], playlist['title']))
+            "[COLOR=FF00FFF0]%s[/COLOR] - %s" % (owner_name, playlist.get('title', '')))
 
-        if playlist['kind'] == 3:
-            playlist['uid'] = playlist['owner']['uid']
+        if playlist.get('kind') == 3:
+            playlist['uid'] = owner.get('uid')
             li.setArt({'thumb': 'https://music.yandex.ru/blocks/playlist-cover/playlist-cover_like.png'})
         else:
-            li.setArt({'thumb': get_image(playlist['ogImage'])})
+            li.setArt({'thumb': get_image(playlist.get('ogImage'))})
 
         li.setInfo(
             type='music',
@@ -122,7 +124,7 @@ def get_playlist_list(playlists):
             }
         )
 
-        url = sys.argv[0] + '?mode=%s&owner_id=%s&playlist_id=%s' % ('show_playlist', playlist['uid'], playlist['kind'])
+        url = sys.argv[0] + '?mode=%s&owner_id=%s&playlist_id=%s' % ('show_playlist', playlist.get('uid', owner.get('uid')), playlist.get('kind'))
         playlist_list.append((url, li, True))
     return playlist_list
 
@@ -163,18 +165,18 @@ def get_artist_list(artists):
         name = artist.get('name', '[COLOR=red]No name[/COLOR]')
 
         li = xbmcgui.ListItem("[COLOR=FF00FFF0]%s[/COLOR]" % name)
-        li.setArt({'thumb': get_image(artist['ogImage'])})
+        li.setArt({'thumb': get_image(artist.get('ogImage') or artist.get('coverUri'))})
 
-        rating = artist.get('ratings').get('month')
+        ratings = artist.get('ratings') or {}
+        rating = ratings.get('month') if isinstance(ratings, dict) else None
 
-        li.setInfo(
-            type='music',
-            infoLabels={
-                'title': name,
-                'genre': get_genre(artist['genres'], multiply=True),
-                'rating': rating
-            }
-        )
+        info_labels = {
+            'title': name,
+            'genre': get_genre(artist.get('genres') or [], multiply=True),
+        }
+        if rating is not None:
+            info_labels['rating'] = rating
+        li.setInfo(type='music', infoLabels=info_labels)
 
         url = sys.argv[0] + '?mode=%s&artist_id=%s' % ('show_artist', artist['id'])
         playlist_list.append((url, li, True))
@@ -257,20 +259,20 @@ class MusicYandex:
             routers.extend([
                 {'name': '[COLOR=FF00FF00]Моя музыка[/COLOR]', 'uri': '?mode=my'},
             ])
-        else:
-            routers.extend([
-                {'name': '[B]Войти[/B]', 'uri': '?mode=auth&forced=true'},
-            ])
-
         return self.draw_menu(routers)
 
     def show_playlist(self, owner_id, playlist_id, **kwargs):
         playlist = Playlist(owner_id, playlist_id)
 
         track_list = []
-
-        if playlist.playlist.get('tracks'):
-            track_list = get_track_list(album_id=playlist.id, tracks=playlist.playlist['tracks'])
+        tracks = []
+        for item in playlist.body.get('tracks') or []:
+            if isinstance(item, dict) and isinstance(item.get('track'), dict):
+                tracks.append(item['track'])
+            elif isinstance(item, dict):
+                tracks.append(item)
+        if tracks:
+            track_list = get_track_list(album_id=None, tracks=tracks)
 
         xbmcplugin.addDirectoryItems(self.handle, track_list, len(track_list))
         xbmcplugin.setContent(self.handle, 'albums')
@@ -297,16 +299,36 @@ class MusicYandex:
         kwargs.pop('mode')
 
         response = self.api.main(what, **kwargs)
-
+        blocks = response.get('blocks') or []
+        block = None
+        for item in blocks:
+            if item.get('type') == what:
+                block = item
+                break
+        items = []
+        entities = block.get('entities') if block else []
         if what == 'new-playlists':
-            ids = ('%s:%s' % (playlist['uid'], playlist['kind']) for playlist in response['newPlaylists'])
-            items = get_playlist_list(self.api.get_playlists(ids))
+            playlists = [
+                entity.get('data') for entity in (entities or [])
+                if entity.get('type') == 'playlist' and entity.get('data')
+            ]
+            items = get_playlist_list(playlists)
         elif what == 'new-releases':
-            items = get_album_list(self.api.get_albums(response['newReleases']))
+            albums = [
+                entity.get('data') for entity in (entities or [])
+                if entity.get('type') == 'album' and entity.get('data')
+            ]
+            items = get_album_list(albums)
         elif what == 'chart':
-            items = get_track_list(None, response['chart']['tracks'])
-        else:
-            items = []
+            tracks = []
+            for entity in entities or []:
+                if entity.get('type') != 'chart-item':
+                    continue
+                data = entity.get('data') or {}
+                track = data.get('track')
+                if track:
+                    tracks.append(track)
+            items = get_track_list(None, tracks)
 
         xbmcplugin.addDirectoryItems(self.handle, items, len(items))
         xbmcplugin.setContent(self.handle, 'albums')
@@ -351,7 +373,11 @@ class MusicYandex:
 
     def play(self, album_id, track_id, own, **kwargs):
         track = Track(album_id, track_id, own == 'true')
-        item = xbmcgui.ListItem(path=track.mp3)
+        url = track.mp3
+        if not url:
+            xbmcplugin.setResolvedUrl(self.handle, False, xbmcgui.ListItem())
+            return
+        item = xbmcgui.ListItem(path=url)
         xbmcplugin.setResolvedUrl(self.handle, True, item)
 
     def search(self, **kwargs):
@@ -360,13 +386,23 @@ class MusicYandex:
         if keyboard.isConfirmed():
             keywords = keyboard.getText()
             if keywords:
-                search_response = self.api.search(keywords, search_type='albums')
-
-                album_list = get_album_list(search_response['albums']['items'])
-
-                xbmcplugin.addDirectoryItems(self.handle, album_list, len(album_list))
+                search_response = self.api.search(keywords, search_type='all')
+                def section_items(section):
+                    section_data = search_response.get(section) or {}
+                    return section_data.get('results') or section_data.get('items') or []
+                albums = section_items('albums')
+                artists = section_items('artists')
+                tracks = section_items('tracks')
+                playlists = section_items('playlists')
+                items = (
+                    get_album_list(albums)
+                    + get_artist_list(artists)
+                    + get_playlist_list(playlists)
+                    + get_track_list(None, tracks)
+                )
+                xbmcplugin.addDirectoryItems(self.handle, items, len(items))
                 xbmcplugin.setContent(self.handle, 'albums')
-                xbmcplugin.endOfDirectory(self.handle)
+                xbmcplugin.endOfDirectory(self.handle, True)
 
         return
 
@@ -383,16 +419,16 @@ class MusicYandex:
 
     def showMessage(self, msg):
         log(msg)
-        xbmc.executebuiltin("XBMC.Notification(%s,%s, %s)" % ("Info", msg, str(5 * 1000)))
+        xbmcgui.Dialog().notification('Яндекс.Музыка', msg, xbmcgui.NOTIFICATION_INFO, 5000)
 
     def showErrorMessage(self, msg):
         log(msg)
-        xbmc.executebuiltin("XBMC.Notification(%s,%s, %s)" % ("ERROR", msg, str(10 * 1000)))
+        xbmcgui.Dialog().notification('Яндекс.Музыка', msg, xbmcgui.NOTIFICATION_ERROR, 10000)
 
 
 def log(msg, level=xbmc.LOGWARNING):
     log_message = u'{0}: {1}'.format('yandex.music', msg)
-    xbmc.log(log_message.encode("utf-8"), level)
+    xbmc.log(log_message, level)
 
 def get_parameters(source):
     params = {}
@@ -400,6 +436,8 @@ def get_parameters(source):
         return params
     source = source.replace('?', '')
     for item in source.split('&'):
+        if '=' not in item:
+            continue
         key, value = item.split('=', 1)
         params[key] = value
     return params

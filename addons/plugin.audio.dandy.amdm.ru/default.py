@@ -99,17 +99,24 @@ class AmDm():
 
     def getMainItems(self):
         response = common.fetchPage({"link": self.url})
-        if response["status"] == 200:
-            content = common.parseDOM(response["content"].decode("utf-8"), "ul", attrs={"class": "sub-menu g-padding sub-menu--active"})[0]
+        if response.get("status") == 200:
+            text = response["content"].decode("utf-8", "replace")
+            match = re.search(
+                r'<ul[^>]*class="[^"]*sub-menu[^"]*sub-menu--active[^"]*"[^>]*>(.*?)</ul>',
+                text, re.S
+            )
+            if not match:
+                return
+            content = match.group(1)
             items = common.parseDOM(content, "li")
             labels = common.parseDOM(items, "a")
             links = common.parseDOM(items, "a", ret="href")
             for i, item in enumerate(labels):
-                if (i > 3):
+                if (i > 3) or i >= len(links):
                     break
                 uri = sys.argv[0] + "?mode=items&item=%s&url=%s" % (str(i), links[i])
                 item_ = xbmcgui.ListItem(self.strip(item))
-                item_.setArt({ 'thumb': self.icon, 'icon' : self.icon })                
+                item_.setArt({ 'thumb': self.icon, 'icon' : self.icon })
                 xbmcplugin.addDirectoryItem(self.handle, uri, item_, True)
 
     def alphabet(self):

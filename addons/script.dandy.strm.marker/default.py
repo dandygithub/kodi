@@ -6,7 +6,7 @@ import xbmc
 import xbmcaddon
 import xbmcplugin
 import xbmcgui
-import simplejson as json
+import json
 import time
 
 ID = "script.dandy.strm.marker"
@@ -21,7 +21,7 @@ TYPE = ADDON.getSetting('type') if ADDON.getSetting('type') else None
 TEXT = ADDON.getSetting('text') if ADDON.getSetting('text') else None
 
 def show_message(msg):
-    xbmc.executebuiltin("XBMC.Notification(%s, %s, %s)" % ("MESSAGE", msg, str(5 * 1000)))
+    xbmc.executebuiltin("Notification(%s, %s, %s)" % ("MESSAGE", msg, str(5 * 1000)))
 
 REQUEST = {'jsonrpc': '2.0',
            'method': '{0}',

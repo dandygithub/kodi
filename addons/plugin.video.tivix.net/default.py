@@ -30,8 +30,12 @@ class Tivix():
         self.url = self.addon.getSetting('domain') if self.addon.getSetting('domain') else "http://tv.tivix.co"
         self.domain =  self.url.split("://")[1]
 
+        self.epg = {}
         if (self.use_epg == "true"):
-            self.epg = self.loadEPG()
+            try:
+                self.epg = self.loadEPG()
+            except Exception:
+                self.epg = {}
 
     def main(self):
         params = common.getParameters(sys.argv[2])
@@ -111,11 +115,24 @@ class Tivix():
 
 
     def index(self, url, page):
+        if not url:
+            url = self.url
         page_url = self.url if page == 0 else "%s/page/%s/" % (url, str(int(page)))
 
-        response = common.fetchPage({"link": page_url})
-
-        self.parse(response["content"].decode("utf-8"), url, page)
+        try:
+            response = common.fetchPage({"link": page_url})
+        except Exception as e:
+            self.log("index error: %s" % e)
+            response = {"status": 0}
+        if response.get("status") != 200 or not response.get("content"):
+            xbmcplugin.setContent(self.handle, 'tvshows')
+            xbmcplugin.endOfDirectory(self.handle, True)
+            return
+        try:
+            content = response["content"].decode("utf-8")
+        except Exception:
+            content = response["content"].decode("utf-8", "replace")
+        self.parse(content, url, page)
 
     def loadEPG(self):
         url = self.url +  "/engine/api/getChannelList.php"
@@ -320,8 +337,15 @@ class Tivix():
             xbmcplugin.endOfDirectory(self.handle, True)
 
     def genres(self):
-        response = common.fetchPage({"link": self.url})
-        menus = common.parseDOM(response["content"].decode("utf-8"), "div", attrs={"class": "menuuuuuu"})
+        try:
+            response = common.fetchPage({"link": self.url})
+        except Exception:
+            response = {"status": 0}
+        if response.get("status") != 200 or not response.get("content"):
+            xbmcplugin.setContent(self.handle, 'files')
+            xbmcplugin.endOfDirectory(self.handle, True)
+            return
+        menus = common.parseDOM(response["content"].decode("utf-8", "replace"), "div", attrs={"class": "menuuuuuu"})
 
         for menu in menus:
             titles = common.parseDOM(menu, "a")

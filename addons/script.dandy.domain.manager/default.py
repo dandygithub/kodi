@@ -2,11 +2,12 @@
 # Writer (c) 2019-2021, dandy
 # Licence: GPL v.3: http://www.gnu.org/licenses/gpl-3.0.html
 
+import sys
 import xbmc
 import xbmcaddon
 import xbmcplugin
 import xbmcgui
-import simplejson as json
+import json
 import XbmcHelpers
 common = XbmcHelpers
 
@@ -21,7 +22,7 @@ SETTINGS = ADDON.getSetting("settings") if ADDON.getSetting("settings") else "do
 PROTOCOL = ADDON.getSetting("protocol") if ADDON.getSetting("protocol") else None
 
 def show_message(msg):
-    xbmc.executebuiltin("XBMC.Notification(%s, %s, %s)" % ("MESSAGE", msg, str(5 * 1000)))
+    xbmc.executebuiltin("Notification(%s, %s, %s)" % ("MESSAGE", msg, str(5 * 1000)))
 
 REQUEST = {'jsonrpc': '2.0',
            'method': '{0}',

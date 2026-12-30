@@ -1,6 +1,6 @@
 <settings>
   <setting id="translit" type="bool" label="Translit" default="false" />
   <setting type="bool" id="united_search" visible="false" default="true" />
-  <setting type="text" id="us_command" visible="false" default="mode=search&keyword=" />
+  <setting type="text" id="us_command" visible="false" default="mode=search&amp;keyword=" />
   <setting id="domain" type="text" label="Site URL" default="kinoprosmotr.club"/>
 </settings>
