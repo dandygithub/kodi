@@ -115,7 +115,7 @@ class AmDm():
                 if (i > 3) or i >= len(links):
                     break
                 uri = sys.argv[0] + "?mode=items&item=%s&url=%s" % (str(i), links[i])
-                item_ = xbmcgui.ListItem(self.strip(item))
+                item_ = xbmcgui.ListItem(self.label(item))
                 item_.setArt({ 'thumb': self.icon, 'icon' : self.icon })
                 xbmcplugin.addDirectoryItem(self.handle, uri, item_, True)
 
@@ -129,7 +129,7 @@ class AmDm():
 
             for i, item in enumerate(labels):
                 uri = sys.argv[0] + "?mode=subitems2&url=%s" % (self.url + links[i])
-                item_ = xbmcgui.ListItem(self.strip(item))
+                item_ = xbmcgui.ListItem(self.label(item))
                 item_.setArt({ 'thumb': self.icon, 'icon' : self.icon })                
                 xbmcplugin.addDirectoryItem(self.handle, uri, item_, True)
 
@@ -145,7 +145,7 @@ class AmDm():
                 label = common.parseDOM(item, "a")[0] if common.parseDOM(item, "a") else common.parseDOM(item, "span")[0]
                 link = self.url + common.parseDOM(item, "a", ret="href")[0] if common.parseDOM(item, "a") else self.url + "/akkordi/popular/"
                 uri = sys.argv[0] + "?mode=items&url=%s" % (link)
-                item_ = xbmcgui.ListItem(self.strip(label))
+                item_ = xbmcgui.ListItem(self.label(label))
                 item_.setArt({ 'thumb': self.icon, 'icon' : self.icon })
                 xbmcplugin.addDirectoryItem(self.handle, uri, item_, True)
         xbmcplugin.setContent(self.handle, 'files')
@@ -170,7 +170,7 @@ class AmDm():
                     photo = self.icon
                 sub = tds[i]
                 numbers = common.parseDOM(items[i], "td", attrs={"class": "number"})
-                item_ = xbmcgui.ListItem(self.strip("[COLOR=lightgreen]%s[/COLOR]%s [COLOR=lightblue][%s][/COLOR]" % (labels[i], " - [I]" + sub.split("<br>")[-1] + "[/I]" if "<br>" in sub else "", numbers[0])))
+                item_ = xbmcgui.ListItem(self.label("[COLOR=lightgreen]%s[/COLOR]%s [COLOR=lightblue][%s][/COLOR]" % (labels[i], " - [I]" + sub.split("<br>")[-1] + "[/I]" if "<br>" in sub else "", numbers[0])))
                 item_.setArt({ 'thumb': photo, 'icon' : photo })
                 xbmcplugin.addDirectoryItem(self.handle, uri, item_, True)
 
@@ -199,7 +199,7 @@ class AmDm():
                     photo = self.icon
                 sub = tds[i]
                 numbers = common.parseDOM(items[i], "td", attrs={"class": "number"})
-                item_ = xbmcgui.ListItem(self.strip("[COLOR=lightgreen]%s[/COLOR]%s [COLOR=blue][%s][/COLOR]" % (labels[i], " - [I]" + sub.split("<br>")[-1] + "[/I]" if "<br>" in sub else "", numbers[0])))
+                item_ = xbmcgui.ListItem(self.label("[COLOR=lightgreen]%s[/COLOR]%s [COLOR=blue][%s][/COLOR]" % (labels[i], " - [I]" + sub.split("<br>")[-1] + "[/I]" if "<br>" in sub else "", numbers[0])))
                 item_.setArt({ 'thumb': photo, 'icon' : photo })                
                 xbmcplugin.addDirectoryItem(self.handle, uri, item_, True)
 
@@ -248,7 +248,7 @@ class AmDm():
                         photo = (self.url + photos[(i-1)/2]).replace("33x33", "250")
                     except:
                         photo = self.icon
-                    item_ = xbmcgui.ListItem(self.strip("[COLOR=lightgreen]%s[/COLOR]" % label + " - " + labels[i]))
+                    item_ = xbmcgui.ListItem(self.label("[COLOR=lightgreen]%s[/COLOR]" % label + " - " + labels[i]))
                     item_.setArt({ 'thumb': photo, 'icon' : photo })
                     xbmcplugin.addDirectoryItem(self.handle, uri, item_, True)
                 else:
@@ -278,7 +278,7 @@ class AmDm():
  
             for i, item in enumerate(items):
                 uri = sys.argv[0] + '?mode=show&url=%s' % (links[i])
-                item_ = xbmcgui.ListItem(self.strip("%s" % labels[i]))
+                item_ = xbmcgui.ListItem(self.label("%s" % labels[i]))
                 item_.setArt({ 'thumb': photo, 'icon' : photo })
                 xbmcplugin.addDirectoryItem(self.handle, uri, item_, True)
                     
@@ -324,63 +324,83 @@ class AmDm():
         xbmcplugin.setContent(self.handle, 'files')
         xbmcplugin.endOfDirectory(self.handle, True)
 
+    def chordsToText(self, text):
+        return re.sub(
+            r'<div[^>]*class="[^"]*podbor__chord[^"]*"[^>]*>(.*?)</div>',
+            lambda m: "[COLOR orange]" + self.strip(m.group(1)) + "[/COLOR]",
+            text, flags=re.S
+        )
+
     def text(self, url, tone=0):
         response = common.fetchPage({"link": url})
         if response["status"] == 200:
-            content = common.parseDOM(response["content"].decode("utf-8"), "div", attrs={"class": "b-podbor "})[0]
-            label = common.parseDOM(content, "span", attrs={"itemprop": "byArtist"})[0]
-            label += " - " + common.parseDOM(content, "span", attrs={"itemprop": "name"})[0]
-            comment = common.parseDOM(response["content"].decode("utf-8"), "pre", attrs={"class": "b-podbor__comment"})
+            page = response["content"].decode("utf-8")
+            artist = common.parseDOM(page, "span", attrs={"itemprop": "byArtist"})
+            name = common.parseDOM(page, "span", attrs={"itemprop": "name"})
+            label = (self.strip(artist[0]) if artist else "") + " - " + (self.strip(name[0]) if name else "")
+            comment = common.parseDOM(page, "pre", attrs={"id": "podbor__comment"})
             if tone != 0:
                 data = self.getToneData(url, tone)
-                jdata = json.loads(data)
-                text = jdata["song_text"]
+                text = ""
+                if data:
+                    jdata = json.loads(data)
+                    text = (jdata.get("data") or {}).get("text", "")
             else:
-                text = common.parseDOM(content, "pre", attrs={"itemprop": "chordsBlock"})[0]
-            text = text.replace("<b>", "[COLOR orange]")
-            text = text.replace("</b>", "[/COLOR]")
+                text = common.parseDOM(page, "pre", attrs={"itemprop": "chordsBlock"})[0]
+            text = self.chordsToText(text)
             if comment:
-                text = "[I]" + comment[0] + "[/I]\n\n" + text
+                text = "[I]" + self.strip(comment[0]) + "[/I]\n\n" + text
             self.showText(label, self.strip(text))
 
     def video(self, url):
         response = common.fetchPage({"link": url})
         if response["status"] == 200:
-                try:
-                    content = common.parseDOM(response["content"].decode("utf-8"), "div", attrs={"class": "b-video"})[0]
-                    data = common.parseDOM(content, "iframe", ret="src")[0]
-                    videoId = data.split("/")[-1]
-                    link = "plugin://plugin.video.youtube/play/?video_id=" + videoId
-                    item = xbmcgui.ListItem(path = link)
-                    xbmcplugin.setResolvedUrl(self.handle, True, item)
-                except:
-                    self.showWarningMessage(self.language(4000))
+            page = response["content"].decode("utf-8")
+            content = common.parseDOM(page, "div", attrs={"class": "b-video"})
+            videoId = common.parseDOM(content, "div", attrs={"class": "b-video-lazy"}, ret="data-youtube-id")
+            if videoId:
+                videoId = videoId[0]
+            else:
+                iframe = common.parseDOM(content, "iframe", ret="src")
+                if iframe:
+                    videoId = iframe[0].split("/")[-1].split("?")[0]
+            if videoId:
+                link = "plugin://plugin.video.youtube/play/?video_id=" + videoId
+                item = xbmcgui.ListItem(path = link)
+                xbmcplugin.setResolvedUrl(self.handle, True, item)
+            else:
+                self.showWarningMessage(self.language(4000))
 
     def getToneData(self, url, tone):
         data = None
         response = common.fetchPage({"link": url})
         if response["status"] == 200:
-            song_id = common.parseDOM(response["content"].decode("utf-8"), "input", attrs={"name": "song_id"}, ret="value")[0]
-            link = self.url + "/json/song/transpon/"
-            values = { "song_id": song_id,  "tone": tone }
-            response = common.fetchPage({"link": link, "post_data": values})
-            if response["status"] == 200:
-                data = response["content"].decode("utf-8")
+            song_id = common.parseDOM(response["content"].decode("utf-8"), "input", attrs={"name": "song_id"}, ret="value")
+            if song_id:
+                link = self.url + "/api/v3/song/" + song_id[0] + "/transpon/"
+                values = { "tone": tone }
+                response = common.fetchPage({
+                    "link": link,
+                    "post_data": values,
+                    "headers": [("X-Requested-With", "XMLHttpRequest"), ("Referer", url)],
+                })
+                if response["status"] == 200:
+                    data = response["content"].decode("utf-8")
         return data
-    
+
     def empty(self):
         return False
 
     def akkords(self, url, tone=0):
         data = self.getToneData(url, tone)
+        if not data:
+            self.showWarningMessage(self.language(4000))
+            return
         jdata = json.loads(data)
-        chords = jdata["song_chords"]
-        text = jdata["song_text"]
-        for chord in chords:
-            try:
-                chord_ = chords[chord]
-            except:
-                chord_ = chord    
+        chords = (jdata.get("data") or {}).get("chords") or {}
+        if isinstance(chords, dict):
+            chords = [chords[key] for key in chords]
+        for chord_ in chords:
             image = self.curl + "/images/chords/" + chord_.replace('+', 'p').replace('-', 'z').replace('#', 'w').replace('/', 's') + "_0.gif"
             uri = sys.argv[0] + "?mode=empty"
             item = xbmcgui.ListItem(chord_)
@@ -446,6 +466,9 @@ class AmDm():
 
     def strip(self, string):
         return common.stripTags(string)
+
+    def label(self, string):
+        return re.sub(r"\s+", " ", self.strip(string)).strip()
 
 AmDm = AmDm()
 AmDm.main()  
