@@ -1,6 +1,6 @@
 #!/usr/bin/python
 # -*- coding: utf-8 -*-
-# Tivix.net -> tivix.vip
+# Tivix.net -> tvix.live
 
 import concurrent.futures
 import html
@@ -23,6 +23,8 @@ USER_AGENT = (
     'Chrome/134.0.0.0 Safari/537.36'
 )
 
+DEFAULT_DOMAIN = 'https://tvix.live'
+
 
 class Tivix():
 
@@ -37,8 +39,8 @@ class Tivix():
         self.params = sys.argv[2] if len(sys.argv) > 2 else ''
 
         domain = (self.addon.getSetting('domain') or '').strip()
-        if not domain or 'tivix.co' in domain or 'tivix.tv' in domain or 'ip.tivix' in domain:
-            domain = 'https://tivix.vip'
+        if not domain or 'tivix.vip' in domain or 'tivix.co' in domain or 'tivix.tv' in domain or 'ip.tivix' in domain:
+            domain = DEFAULT_DOMAIN
         if not domain.startswith(('http://', 'https://')):
             domain = 'https://' + domain
         self.base_url = domain.rstrip('/')
@@ -72,10 +74,10 @@ class Tivix():
         params['mode'] = mode
         return sys.argv[0] + '?' + urllib.parse.urlencode(params)
 
-    def get_text(self, path):
+    def get_text(self, path, headers=None):
         url = path if path.startswith('http') else self.base_url + path
         try:
-            response = self.session.get(url, timeout=30)
+            response = self.session.get(url, headers=headers or None, timeout=30)
             if response.status_code != 200:
                 self.log('HTTP %s %s' % (response.status_code, url))
                 return None
@@ -133,13 +135,15 @@ class Tivix():
             if mode == 'categories':
                 self.categories()
             elif mode == 'category':
-                self.category(params.get('cat'), params.get('page', '1'))
+                self.category(params.get('url', '/'))
+            elif mode == 'channel':
+                self.channel(params.get('slug'), params.get('name'), params.get('image'))
             elif mode == 'play':
-                self.play(params.get('id'), params.get('name'))
-            elif mode == 'program':
-                self.program(params.get('id'), params.get('name'))
+                self.play(params.get('slug'), params.get('name'))
             elif mode == 'search':
                 self.search(params.get('keyword'))
+            elif mode == 'now':
+                self.now(params.get('cat'))
             else:
                 self.menu()
         except Exception as exc:
@@ -149,82 +153,191 @@ class Tivix():
 
     def menu(self):
         self.add_item('[COLOR=FF00FF00]Поиск[/COLOR]', self.make_uri('search'), True)
+        self.add_item('[COLOR=FF00FFF0]Смотри сейчас[/COLOR]', self.make_uri('now'), True)
+        self.add_item('[COLOR=FF00FFF0]Основные каналы[/COLOR]', self.make_uri('category', url='/'), True)
         self.add_item('[COLOR=FF00FFF0]Категории каналов[/COLOR]', self.make_uri('categories'), True)
         self.end('files')
 
     def categories(self):
-        text = self.get_text('/menu.php')
+        text = self.get_text('/')
         if not text:
-            self.notify('Не удалось загрузить меню')
+            self.notify('Не удалось загрузить категории')
             self.end('files')
             return
         seen = set()
-        for match in re.finditer(r'<a[^>]+href="\?cat=(\d+)"[^>]*>(.*?)</a>', text, re.S):
-            cat_id = match.group(1)
+        for match in re.finditer(r'<a[^>]+href="(/tv-online/[^"]+\.html)"[^>]*>(.*?)</a>', text, re.S):
+            url = match.group(1)
             title = self.clean(match.group(2))
-            if not title or cat_id in seen:
+            if not title or url in seen:
                 continue
-            seen.add(cat_id)
-            self.add_item(title, self.make_uri('category', cat=cat_id, page=1), True)
+            seen.add(url)
+            self.add_item(title, self.make_uri('category', url=url), True)
         self.end('files')
 
     def parse_channels(self, text):
         channels = {}
-        for match in re.finditer(
-            r'<a[^>]*class=[\'"]video-link[\'"][^>]*data-id=[\'"](\d+)[\'"][^>]*>(.*?)</a>',
-            text, re.S
-        ):
-            channel_id = match.group(1)
-            inner = match.group(2)
-            image_match = re.search(r'<img[^>]+src=[\'"]([^\'"]+)[\'"]', inner)
-            title = self.clean(inner)
-            item = channels.setdefault(channel_id, {'title': '', 'image': ''})
-            if title and not item['title']:
-                item['title'] = title
-            if image_match and not item['image']:
-                item['image'] = self.abs_url(image_match.group(1))
+        pattern = r'<a[^>]+href="(/[^"]+\.html)"[^>]*>\s*<img[^>]*class="[^"]*loim[^"]*"[^>]*>'
+        for match in re.finditer(pattern, text, re.I | re.S):
+            href = match.group(1)
+            tag = match.group(0)
+            slug = href.rsplit('/', 1)[-1][:-5]
+            if not slug or slug in channels:
+                continue
+            src = re.search(r'src="([^"]+)"', tag)
+            alt = re.search(r'(?:alt|title)="([^"]*)"', tag)
+            title = html.unescape(alt.group(1)) if alt else slug
+            title = re.sub(r'\s*прямой эфир\s*$', '', title, flags=re.I).strip()
+            channels[slug] = {
+                'title': title or slug,
+                'image': self.abs_url(src.group(1)) if src else '',
+            }
         return channels
 
-    def category(self, cat_id, page):
-        text = self.get_text('/menu.php?cat=%s' % cat_id)
+    def category(self, url):
+        text = self.get_text(url)
         if not text:
-            self.notify('Не удалось загрузить категорию')
+            self.notify('Не удалось загрузить каналы')
             self.end('videos')
             return
         channels = self.parse_channels(text)
-        for channel_id, data in channels.items():
-            title = data['title'] or ('Канал %s' % channel_id)
+        for slug, data in channels.items():
+            title = data['title']
             image = data['image'] or self.icon
-            play_uri = self.make_uri('play', id=channel_id, name=title)
-            program_uri = self.make_uri('program', id=channel_id, name=title)
-            self.add_item(
-                title,
-                play_uri,
-                False,
-                image,
-                {'title': title},
-                [('Программа передач', 'RunPlugin(%s)' % program_uri)],
-            )
+            uri = self.make_uri('channel', slug=slug, name=title, image=image)
+            self.add_item(title, uri, True, image, {'title': title})
         if not channels:
             self.notify('Каналы не найдены')
         self.end('videos')
 
-    def play(self, channel_id, name):
-        if not channel_id:
+    def parse_epg(self, text):
+        programs = []
+        pattern = r'<div class="pItem([^"]*)"[^>]*>\s*<a[^>]*class="general"[^>]*>(.*?)</a>'
+        for match in re.finditer(pattern, text, re.S):
+            classes, block = match.group(1), match.group(2)
+            time_match = re.search(r'class="time">\s*([0-9]{1,2}:[0-9]{2})', block)
+            if not time_match:
+                continue
+            parts = [
+                self.clean(span)
+                for span in re.findall(
+                    r'<span class="(?:primary|secondary|third|sn)[^"]*">(.*?)</span>',
+                    block, re.S
+                )
+            ]
+            title = ' '.join(part for part in parts if part)
+            desc_match = re.search(r'<div class="description">(.*?)</div>', block, re.S)
+            programs.append({
+                'time': time_match.group(1),
+                'title': title,
+                'desc': self.clean(desc_match.group(1)) if desc_match else '',
+                'past': 'past' in classes,
+            })
+        return programs
+
+    def channel(self, slug, name, image):
+        if not slug:
+            self.end('videos')
+            return
+        page = self.get_text('/%s.html' % slug) or ''
+
+        image_match = re.search(r'<img[^>]+class="titimg2"[^>]+src="([^"]+)"', page)
+        if image_match:
+            image = self.abs_url(image_match.group(1))
+        title = name or slug
+        if not name:
+            title_match = re.search(r'<title>(.*?)</title>', page, re.S)
+            if title_match:
+                title = self.clean(title_match.group(1)).replace('прямой эфир', '').strip('«» -')
+
+        self.add_item(
+            '[COLOR=FF00FF00]Смотреть[/COLOR]',
+            self.make_uri('play', slug=slug, name=title),
+            False,
+            image,
+            {'title': title},
+        )
+
+        epg_match = re.search(
+            r'<iframe[^>]+src="(https?://programma-peredach\.com/iframe/[^"]+)"', page
+        )
+        if epg_match:
+            epg_url = html.unescape(epg_match.group(1))
+            epg_text = self.get_text(epg_url, headers={'Referer': self.base_url + '/'})
+            if epg_text:
+                for program in self.parse_epg(epg_text):
+                    if program['past']:
+                        continue
+                    label = '[%s] %s' % (program['time'], program['title'] or 'Без названия')
+                    self.add_item(
+                        label,
+                        self.make_uri('play', slug=slug, name=title),
+                        False,
+                        image,
+                        {'title': program['title'] or title, 'plot': program['desc']},
+                    )
+        self.end('videos')
+
+    def resolve_stream(self, slug):
+        page = self.get_text('/%s.html' % slug)
+        if not page:
+            return None
+        stream_match = re.search(r'<iframe[^>]+src="(https?://cdntvmedia\.com/[^"]+)"', page)
+        if not stream_match:
+            return None
+        public_url = html.unescape(stream_match.group(1))
+        headers = {
+            'User-Agent': USER_AGENT,
+            'Referer': self.base_url + '/%s.html' % slug,
+            'Sec-Fetch-Dest': 'iframe',
+            'Sec-Fetch-Mode': 'navigate',
+            'Sec-Fetch-Site': 'cross-site',
+            'Upgrade-Insecure-Requests': '1',
+        }
+        try:
+            public = self.session.get(public_url, headers=headers, timeout=30)
+        except Exception as exc:
+            self.log('public player error: %s' % exc)
+            return None
+        inner_match = re.search(r'<iframe[^>]+src="([^"]+)"', public.text)
+        if not inner_match:
+            return None
+        inner_url = html.unescape(inner_match.group(1))
+        if 'playerjs.php' not in inner_url:
+            self.log('unsupported player: %s' % inner_url)
+            return None
+        inner_headers = dict(headers)
+        inner_headers['Referer'] = public_url
+        inner_headers['Sec-Fetch-Site'] = 'same-origin'
+        try:
+            player = self.session.get(inner_url, headers=inner_headers, timeout=30)
+        except Exception as exc:
+            self.log('playerjs error: %s' % exc)
+            return None
+        file_match = re.search(r'generatedFile\s*=\s*"([^"]+)"', player.text)
+        if not file_match:
+            return None
+        value = file_match.group(1).replace('\\/', '/')
+        urls = [item.strip() for item in value.split(' or ') if item.strip()]
+        for url in urls:
+            url = html.unescape(url)
+            try:
+                response = self.session.get(url, headers={'Referer': self.base_url + '/'}, stream=True, timeout=20)
+                if response.status_code == 200:
+                    return response.url
+                response.close()
+            except Exception as exc:
+                self.log('stream check error %s: %s' % (url, exc))
+        return None
+
+    def play(self, slug, name):
+        if not slug:
             xbmcplugin.setResolvedUrl(self.handle, False, xbmcgui.ListItem())
             return
-        text = self.get_text('/channel.php?id=%s' % channel_id)
-        if not text:
-            xbmcplugin.setResolvedUrl(self.handle, False, xbmcgui.ListItem())
-            return
-        match = re.search(r'file\s*:\s*[\'"]([^\'"]+)[\'"]', text)
-        if not match:
+        stream_url = self.resolve_stream(slug)
+        if not stream_url:
             self.notify('Не удалось найти поток канала')
             xbmcplugin.setResolvedUrl(self.handle, False, xbmcgui.ListItem())
             return
-        stream_url = html.unescape(match.group(1).strip())
-        if stream_url.startswith('//'):
-            stream_url = 'https:' + stream_url
         item = xbmcgui.ListItem(path=stream_url)
         item.setContentLookup(False)
         if '.m3u8' in stream_url.split('?')[0].lower():
@@ -244,56 +357,170 @@ class Tivix():
                 pass
         xbmcplugin.setResolvedUrl(self.handle, True, item)
 
-    def program(self, channel_id, name):
-        text = self.get_text('/program.php?id=%s' % channel_id)
-        if not text:
-            self.notify('Не удалось загрузить программу передач')
-            return
-        block = re.search(
-            r'<div class="multi-column">(.*?)</div>', text, re.S
-        )
-        content = block.group(1) if block else text
-        content = re.sub(r'<br\s*/?>', '\n', content, flags=re.I)
-        content = self.clean(content)
-        lines = [line.strip() for line in content.splitlines() if line.strip()]
-        if not lines:
-            self.notify('Программа передач пуста')
-            return
-        xbmcgui.Dialog().textviewer(name or 'Программа передач', '\n'.join(lines))
-
-    def get_all_channels(self):
-        cache_path = os.path.join(self.profile_dir(), 'channels_cache.json')
+    def fetch_now_program(self, slug):
+        url = ('https://programma-peredach.com/iframe/kanal_%s/na_segodnya/'
+               '?i_set_theme=telik&i_set_title=empty' % slug)
         try:
-            if os.path.exists(cache_path) and time.time() - os.path.getmtime(cache_path) < 86400:
-                data = json.load(open(cache_path, encoding='utf-8'))
-                if isinstance(data, dict) and data:
-                    return data
+            response = self.session.get(url, timeout=20)
+            if response.status_code != 200:
+                return None
+            text = response.text
         except Exception:
-            pass
-        menu_text = self.get_text('/menu.php')
-        if not menu_text:
-            return {}
-        categories = re.findall(r'href="\?cat=(\d+)"', menu_text)
-        categories = list(dict.fromkeys(categories))
-        all_channels = {}
+            return None
+        match = re.search(
+            r'<div class="pItem simple\s+active">\s*<a[^>]*class="general"[^>]*>(.*?)</a>',
+            text, re.S
+        )
+        if not match:
+            return None
+        block = match.group(1)
+        time_match = re.search(r'class="time">\s*([0-9]{1,2}:[0-9]{2})', block)
+        parts = [
+            self.clean(span)
+            for span in re.findall(
+                r'<span class="(?:primary|secondary|third|sn)[^"]*">(.*?)</span>',
+                block, re.S
+            )
+        ]
+        desc_match = re.search(r'<div class="description">(.*?)</div>', block, re.S)
+        timeline = re.search(r'data-time-start="([^"]+)"\s+data-time-stop="([^"]+)"', block)
+        return {
+            'time': time_match.group(1) if time_match else '',
+            'title': ' '.join(part for part in parts if part),
+            'desc': self.clean(desc_match.group(1)) if desc_match else '',
+            'stop': timeline.group(2) if timeline else '',
+        }
 
-        def fetch_cat(cat_id):
-            text = self.get_text('/menu.php?cat=%s' % cat_id)
-            return self.parse_channels(text) if text else {}
+    def now(self, cat=None):
+        data = self.get_channels_data()
+        channels = data.get('channels') or {}
+        categories = data.get('categories') or []
+        if not channels:
+            self.notify('Не удалось загрузить каналы')
+            self.end('files')
+            return
 
-        with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
-            results = list(pool.map(fetch_cat, categories))
-        for result in results:
-            for channel_id, data in result.items():
-                all_channels.setdefault(channel_id, data)
-        if all_channels:
+        if cat is None:
+            self.add_item('[COLOR=FF00FF00]Все каналы[/COLOR]', self.make_uri('now', cat='all'), True)
+            for category in categories:
+                self.add_item(category['title'], self.make_uri('now', cat=category['url']), True)
+            self.end('files')
+            return
+
+        if cat and cat != 'all':
+            channels = {
+                slug: item for slug, item in channels.items()
+                if cat in (item.get('cats') or [])
+            }
+
+        cache_path = os.path.join(self.profile_dir(), 'now_cache.json')
+        programs = None
+        try:
+            if os.path.exists(cache_path) and time.time() - os.path.getmtime(cache_path) < 180:
+                data = json.load(open(cache_path, encoding='utf-8'))
+                if isinstance(data, dict):
+                    programs = data
+        except Exception:
+            programs = None
+
+        if programs is None:
+            programs = {}
+            slugs = list(channels.keys())
+            with concurrent.futures.ThreadPoolExecutor(max_workers=16) as pool:
+                for slug, data in zip(slugs, pool.map(self.fetch_now_program, slugs)):
+                    if data and data.get('title'):
+                        programs[slug] = data
             try:
                 os.makedirs(self.profile_dir(), exist_ok=True)
                 with open(cache_path, 'w', encoding='utf-8') as handle:
-                    json.dump(all_channels, handle, ensure_ascii=False)
+                    json.dump(programs, handle, ensure_ascii=False)
             except Exception:
                 pass
-        return all_channels
+
+        with_program = [slug for slug in channels if slug in programs]
+        without_program = [slug for slug in channels if slug not in programs]
+
+        for slug in with_program + without_program:
+            data = channels[slug]
+            title = data.get('title') or slug
+            image = data.get('image') or self.icon
+            program = programs.get(slug)
+            channel_uri = self.make_uri('channel', slug=slug, name=title, image=image)
+            if program:
+                label = '[COLOR=FF00FFFF]%s[/COLOR] — [%s] %s' % (
+                    title, program['time'], program['title']
+                )
+                info = {
+                    'title': title,
+                    'plot': 'Сейчас: %s (%s)\n%s' % (
+                        program['title'], program['time'], program['desc']
+                    ),
+                }
+            else:
+                label = title
+                info = {'title': title}
+            self.add_item(
+                label,
+                self.make_uri('play', slug=slug, name=title),
+                False,
+                image,
+                info,
+                [('Открыть канал', 'Container.Update(%s)' % channel_uri)],
+            )
+        self.end('videos')
+
+    def get_channels_data(self):
+        cache_path = os.path.join(self.profile_dir(), 'channels_cache_v2.json')
+        try:
+            if os.path.exists(cache_path) and time.time() - os.path.getmtime(cache_path) < 86400:
+                data = json.load(open(cache_path, encoding='utf-8'))
+                if isinstance(data, dict) and data.get('channels'):
+                    return data
+        except Exception:
+            pass
+        index_text = self.get_text('/')
+        if not index_text:
+            return {'categories': [], 'channels': {}}
+
+        categories = []
+        for match in re.finditer(r'<a[^>]+href="(/tv-online/[^"]+\.html)"[^>]*>(.*?)</a>', index_text, re.S):
+            url = match.group(1)
+            title = self.clean(match.group(2))
+            if title and url not in [item['url'] for item in categories]:
+                categories.append({'url': url, 'title': title})
+
+        channels = self.parse_channels(index_text)
+        for item in channels.values():
+            item.setdefault('cats', [])
+
+        def fetch_cat(category):
+            text = self.get_text(category['url'])
+            return category, (self.parse_channels(text) if text else {})
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
+            for category, result in pool.map(fetch_cat, categories):
+                for slug, item in result.items():
+                    channel = channels.setdefault(slug, {
+                        'title': item.get('title') or slug,
+                        'image': item.get('image') or '',
+                        'cats': [],
+                    })
+                    channel.setdefault('cats', [])
+                    if category['url'] not in channel['cats']:
+                        channel['cats'].append(category['url'])
+
+        result = {'categories': categories, 'channels': channels}
+        if channels:
+            try:
+                os.makedirs(self.profile_dir(), exist_ok=True)
+                with open(cache_path, 'w', encoding='utf-8') as handle:
+                    json.dump(result, handle, ensure_ascii=False)
+            except Exception:
+                pass
+        return result
+
+    def get_all_channels(self):
+        return self.get_channels_data().get('channels') or {}
 
     def search(self, keyword):
         if not keyword:
@@ -307,20 +534,13 @@ class Tivix():
         channels = self.get_all_channels()
         needle = keyword.lower()
         found = 0
-        for channel_id, data in channels.items():
+        for slug, data in channels.items():
             title = data.get('title') or ''
             if needle not in title.lower():
                 continue
-            play_uri = self.make_uri('play', id=channel_id, name=title)
-            program_uri = self.make_uri('program', id=channel_id, name=title)
-            self.add_item(
-                title,
-                play_uri,
-                False,
-                data.get('image') or self.icon,
-                {'title': title},
-                [('Программа передач', 'RunPlugin(%s)' % program_uri)],
-            )
+            image = data.get('image') or self.icon
+            uri = self.make_uri('channel', slug=slug, name=title, image=image)
+            self.add_item(title, uri, True, image, {'title': title})
             found += 1
         if not found:
             self.notify('Каналы не найдены')
