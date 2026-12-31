@@ -276,7 +276,7 @@
   </extension>  
 </addon>
 
-<addon id="plugin.audio.music.yandex" name="Яндекс Музыка" version="0.2.0" provider-name="DesSolo, dandy, Eviloid">
+<addon id="plugin.audio.music.yandex" name="Яндекс Музыка" version="0.3.0" provider-name="DesSolo, dandy, Eviloid">
   <requires>
     <import addon="xbmc.python" version="3.0.0"/>
     <import addon="script.module.requests"/>

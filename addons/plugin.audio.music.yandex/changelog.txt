@@ -1,3 +1,8 @@
+0.3.0
+[fix] Авторизация: OAuth-токен (Authorization: OAuth ...) вместо мёртвого passport embeddedauth
+[add] Вход по коду (OAuth device flow) в настройках
+[fix] «Моя музыка»: library() через /users/{uid}/likes/* и /playlists/list
+
 0.1.4
 [fix] Ошибка при открытии раздела "Новые релизы"
 

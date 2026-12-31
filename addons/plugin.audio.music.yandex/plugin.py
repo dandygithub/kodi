@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 
-import sys, os
+import sys, time
 
 import xbmc
 import xbmcaddon
@@ -8,6 +8,7 @@ import xbmcgui
 import xbmcplugin
 
 from api import YandexMusic, Album, Playlist, Track, Artist, get_image, get_artists, get_genre, get_duration, get_labels
+from api import set_token, request_device_code, poll_device_token
 
 
 __all__ = ['run']
@@ -189,7 +190,7 @@ class MusicYandex:
         self.settings = self._load_settings()
 
         if self.settings['account']:
-            self.auth()
+            set_token(self.settings['account']['token'])
 
         self.api = YandexMusic()
         self.language = self.addon.getLocalizedString
@@ -201,12 +202,11 @@ class MusicYandex:
         return xbmcaddon.Addon(self.id)
 
     def _load_settings(self):
-        login = self.addon.getSetting('login')
-        password = self.addon.getSetting('password')
-        if not login:
+        token = (self.addon.getSetting('token') or '').strip()
+        if not token:
             account = False
         else:
-            account = {'owner':login.split('@')[0], 'login':login, 'password':password, 'authorized':False}
+            account = {'token': token, 'authorized': True}
 
         settings = {
             'icon': self.addon.getAddonInfo('icon'),
@@ -340,12 +340,15 @@ class MusicYandex:
                 {'name': '[COLOR=FF00FFFF]Треки[/COLOR]', 'uri': '?mode=my&filter_name=tracks'},
                 {'name': '[COLOR=FF00FFFF]Альбомы[/COLOR]', 'uri': '?mode=my&filter_name=albums'},
                 {'name': '[COLOR=FF00FFFF]Плейлисты[/COLOR]', 'uri': '?mode=my&filter_name=playlists'},
-                {'name': '[COLOR=FF00FFFF]Подкасты[/COLOR]', 'uri': '?mode=my&filter_name=podcasts'},
                 {'name': '[COLOR=FF00FFFF]Исполнители[/COLOR]', 'uri': '?mode=my&filter_name=artists'},
             ]
             return self.draw_menu(routers)
 
-        library = self.api.library(self.settings['account']['owner'], filter_name)
+        library = self.api.library(None, filter_name)
+        if not library:
+            self.showErrorMessage('Не удалось загрузить «Мою музыку» (проверьте OAuth-токен)')
+            xbmcplugin.endOfDirectory(self.handle, True)
+            return
 
         if filter_name == 'tracks':
             items_list = get_track_list(album_id=library['owner']['uid'], tracks=library['tracks'])
@@ -360,9 +363,6 @@ class MusicYandex:
         elif filter_name == 'artists':
             items_list = get_artist_list(library['artists'])
             content_type = 'artists'
-        elif filter_name == 'podcasts':
-            items_list = get_podcast_list(library['albums'])
-            content_type = 'albums'
         else:
             items_list = []
             content_type = ''
@@ -406,16 +406,33 @@ class MusicYandex:
 
         return
 
-    def auth(self, forced=None, **kwargs):
-        forced = forced == 'true'
-        if self.settings['account']:
-            fcookies = os.path.join(self.addon.getAddonInfo('path'), 'cookies.txt')
-            self.settings['account']['authorized'] = YandexMusic.auth(self.settings['account']['login'], self.settings['account']['password'], fcookies, forced)
-        if forced:
-            if not self.settings['account']:
-                self.addon.openSettings()
-            else:
-                xbmc.executebuiltin('Container.Refresh')
+    def auth(self, **kwargs):
+        code = request_device_code()
+        device_code = code.get('device_code')
+        user_code = code.get('user_code')
+        if not device_code or not user_code:
+            self.showErrorMessage('Не удалось получить код для входа')
+            return
+        interval = int(code.get('interval') or 5)
+        expires_in = int(code.get('expires_in') or 300)
+        url = code.get('verification_url') or 'https://ya.ru/device'
+        xbmcgui.Dialog().ok(
+            'Яндекс.Музыка',
+            'Откройте %s\nи введите код: %s' % (url, user_code)
+        )
+        deadline = time.time() + expires_in
+        token = None
+        while time.time() < deadline:
+            xbmc.sleep(interval * 1000)
+            token = poll_device_token(device_code)
+            if token:
+                break
+        if token:
+            self.addon.setSetting('token', token)
+            self.showMessage('Вход выполнен')
+            xbmc.executebuiltin('Container.Refresh')
+        else:
+            self.showErrorMessage('Не удалось войти: время ожидания истекло')
 
     def showMessage(self, msg):
         log(msg)

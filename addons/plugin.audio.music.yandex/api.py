@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 from abc import abstractmethod
 from xml.etree import ElementTree
-import http.cookiejar as cookielib
+import uuid
 
 import requests
 
@@ -167,6 +167,38 @@ def get_duration(obj):
     return obj.get('durationMs', 0) / 1000
 
 
+OAUTH_CLIENT_ID = '23cabbbdc6cd418abb4b39c32c41195d'
+OAUTH_CLIENT_SECRET = '53bc75238f0c4d08a118e51fe9203300'
+OAUTH_DEVICE_CODE_URL = 'https://oauth.yandex.ru/device/code'
+OAUTH_TOKEN_URL = 'https://oauth.yandex.ru/token'
+
+
+def request_device_code():
+    try:
+        response = requests.post(OAUTH_DEVICE_CODE_URL, data={
+            'client_id': OAUTH_CLIENT_ID,
+            'device_id': 'kodi-' + uuid.uuid4().hex[:16],
+            'device_name': 'Kodi',
+        }, timeout=30)
+        return response.json()
+    except Exception:
+        return {}
+
+
+def poll_device_token(device_code):
+    try:
+        response = requests.post(OAUTH_TOKEN_URL, data={
+            'grant_type': 'device_code',
+            'code': device_code,
+            'client_id': OAUTH_CLIENT_ID,
+            'client_secret': OAUTH_CLIENT_SECRET,
+        }, timeout=30)
+        data = response.json()
+    except Exception:
+        return None
+    return data.get('access_token')
+
+
 class AbstractYandexModel(object):
     url = 'https://api.music.yandex.net'
     default_params = {}
@@ -175,6 +207,7 @@ class AbstractYandexModel(object):
         'X-Yandex-Music-Client': 'YandexMusicWeb/2.0',
         'Referer': 'https://music.yandex.ru/',
     }
+    token = ''
     session = None
 
     def __init__(self):
@@ -185,33 +218,14 @@ class AbstractYandexModel(object):
     def connect(self):
         pass
 
-    @staticmethod
-    def auth(login, password, cookie_jar, forced=False):
-        AbstractYandexModel.session = AbstractYandexModel.session or requests.Session()
-        AbstractYandexModel.session.cookies = cookielib.LWPCookieJar(cookie_jar)
-
-        need_auth = False
-
-        try:
-            AbstractYandexModel.session.cookies.load()
-        except:
-            need_auth = True
-            
-        if need_auth or forced:            
-            data = 'login={0}&password={1}&twoweeks=yes&retpath=https://music.yandex.ru/blocks/auth/login-status.html'.format(login, password)
-            AbstractYandexModel.session.post('https://passport.yandex.ru/passport?mode=embeddedauth&retpath=https%3A%2F%2Fmusic.yandex.ru%2F', data=data)
-            AbstractYandexModel.session.cookies.save()
-
-        cookies = requests.utils.dict_from_cookiejar(AbstractYandexModel.session.cookies)
-
-        return cookies.get('yandex_login') != None
-
-    def make_response(self, url, params=None, data=None, cookies=None, headers={}):
+    def make_response(self, url, params=None, data=None, cookies=None, headers={}, method='get'):
         params = dict(params or {})
         params.update(**self.default_params)
         request_headers = dict(self.default_headers)
         request_headers.update(headers or {})
-        response = AbstractYandexModel.session.get(
+        if self.token:
+            request_headers['Authorization'] = 'OAuth ' + self.token
+        response = getattr(AbstractYandexModel.session, method)(
             self.url + url,
             params=params,
             data=data,
@@ -226,6 +240,10 @@ class AbstractYandexModel(object):
 
     def __getattr__(self, item):
         return self.body.get(item)
+
+
+def set_token(token):
+    AbstractYandexModel.token = (token or '').strip()
 
 
 class Album(AbstractYandexModel):
@@ -286,7 +304,10 @@ class Track(AbstractYandexModel):
         uri = info.get('downloadInfoUrl')
         if not uri:
             return ''
-        response = requests.get(uri, headers=self.default_headers, timeout=30)
+        headers = dict(self.default_headers)
+        if self.token:
+            headers['Authorization'] = 'OAuth ' + self.token
+        response = requests.get(uri, headers=headers, timeout=30)
         try:
             tree = ElementTree.fromstring(response.content)
             host = tree.find('.//host').text
@@ -308,6 +329,24 @@ class Artist(AbstractYandexModel):
     def connect(self):
         response = self.make_response('/artists/%s' % self.artist_id)
         return response.get('result', {})
+
+
+def _result_list(response):
+    result = response.get('result') if isinstance(response, dict) else None
+    return result if isinstance(result, list) else []
+
+
+def _liked(response, key):
+    objects = []
+    for item in _result_list(response):
+        if not isinstance(item, dict):
+            continue
+        obj = item.get(key)
+        if isinstance(obj, dict):
+            objects.append(obj)
+        elif item.get('id') is not None:
+            objects.append(item)
+    return objects
 
 
 class YandexMusic(AbstractYandexModel):
@@ -338,7 +377,49 @@ class YandexMusic(AbstractYandexModel):
         })
         return response.get('result', {})
 
+    def account_uid(self):
+        response = self.make_response('/account/status')
+        account = (response.get('result') or {}).get('account') or {}
+        return account.get('uid')
+
+    def tracks(self, short_tracks):
+        track_ids = []
+        for item in short_tracks or []:
+            if not isinstance(item, dict):
+                continue
+            track_id = item.get('id')
+            if not track_id:
+                continue
+            album_id = item.get('albumId') or item.get('album_id')
+            track_ids.append('%s:%s' % (track_id, album_id) if album_id else str(track_id))
+        tracks = []
+        for index in range(0, len(track_ids), 50):
+            response = self.make_response(
+                '/tracks',
+                data={'track-ids': ','.join(track_ids[index:index + 50])},
+                method='post',
+            )
+            tracks.extend(response.get('result') or [])
+        return tracks
+
     def library(self, owner, filter_name):
+        uid = self.account_uid() or owner
+        if not uid:
+            return {}
+        if filter_name == 'tracks':
+            response = self.make_response('/users/%s/likes/tracks' % uid)
+            library = (response.get('result') or {}).get('library') or {}
+            return {'owner': {'uid': uid}, 'tracks': self.tracks(library.get('tracks'))}
+        if filter_name == 'albums':
+            response = self.make_response('/users/%s/likes/albums' % uid, params={'rich': 'true'})
+            return {'albums': _liked(response, 'album')}
+        if filter_name == 'playlists':
+            liked = self.make_response('/users/%s/likes/playlists' % uid)
+            own = self.make_response('/users/%s/playlists/list' % uid)
+            return {'bookmarks': _liked(liked, 'playlist'), 'playlists': _result_list(own)}
+        if filter_name == 'artists':
+            response = self.make_response('/users/%s/likes/artists' % uid, params={'with-timestamps': 'true'})
+            return {'artists': _liked(response, 'artist')}
         return {}
 
     def feeds(self, owner):
