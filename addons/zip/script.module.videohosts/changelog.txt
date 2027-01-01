@@ -1,4 +1,8 @@
-﻿3.1.2
+﻿3.1.3
+- Alloha: playback_start с реальными resolution и track_id (audioId), иначе websocket закрывается с кодом 4003 и не выдаёт edge_hash
+- Alloha: пакетный запрос edge_hash по звуковым дорожкам в одном websocket-соединении, свои Accepts-Controls каждому потоку (устраняет обрыв воспроизведения через несколько секунд)
+
+3.1.2
 - Alloha: увеличен таймаут websocket (6 c) и повтор для получения edge_hash/playlist_hash (Accepts-Controls)
 
 1.2.0
