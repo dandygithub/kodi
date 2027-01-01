@@ -294,12 +294,12 @@ class Yohoho:
         xbmcplugin.setPluginCategory(self.handle, 'Yohoho')
         xbmcplugin.setContent(self.handle, 'files')
         self.add_item(
-            'Поиск',
+            '[COLOR=FF00FF00]Поиск[/COLOR]',
             {'mode': 'search'},
             icon=self.icon_path('search.png'),
         )
         self.add_item(
-            'История поиска',
+            '[COLOR=FF00FFF0]История поиска[/COLOR]',
             {'mode': 'history'},
             icon=self.icon_path('history.png'),
         )
