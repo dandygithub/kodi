@@ -142,8 +142,8 @@ class Tivix():
                 self.play(params.get('slug'), params.get('name'))
             elif mode == 'search':
                 self.search(params.get('keyword'))
-            elif mode == 'now':
-                self.now(params.get('cat'))
+            elif mode == 'what':
+                self.what(params.get('cat'))
             else:
                 self.menu()
         except Exception as exc:
@@ -153,7 +153,7 @@ class Tivix():
 
     def menu(self):
         self.add_item('[COLOR=FF00FF00]Поиск[/COLOR]', self.make_uri('search'), True)
-        self.add_item('[COLOR=FF00FFF0]Смотри сейчас[/COLOR]', self.make_uri('now'), True)
+        self.add_item('[COLOR=FF00FFF0]Что посмотреть?[/COLOR]', self.make_uri('what'), True)
         self.add_item('[COLOR=FF00FFF0]Основные каналы[/COLOR]', self.make_uri('category', url='/'), True)
         self.add_item('[COLOR=FF00FFF0]Категории каналов[/COLOR]', self.make_uri('categories'), True)
         self.end('files')
@@ -281,10 +281,6 @@ class Tivix():
         page = self.get_text('/%s.html' % slug)
         if not page:
             return None
-        stream_match = re.search(r'<iframe[^>]+src="(https?://cdntvmedia\.com/[^"]+)"', page)
-        if not stream_match:
-            return None
-        public_url = html.unescape(stream_match.group(1))
         headers = {
             'User-Agent': USER_AGENT,
             'Referer': self.base_url + '/%s.html' % slug,
@@ -293,40 +289,118 @@ class Tivix():
             'Sec-Fetch-Site': 'cross-site',
             'Upgrade-Insecure-Requests': '1',
         }
+        for match in re.finditer(r'<iframe[^>]+src="(https?://cdntvmedia\.com/[^"]+)"', page):
+            stream = self.resolve_mirror(html.unescape(match.group(1)), headers)
+            if stream:
+                return stream
+        return None
+
+    def resolve_mirror(self, public_url, headers):
         try:
             public = self.session.get(public_url, headers=headers, timeout=30)
         except Exception as exc:
             self.log('public player error: %s' % exc)
             return None
+        if public.status_code != 200:
+            self.log('public player HTTP %s %s' % (public.status_code, public_url))
+            return None
         inner_match = re.search(r'<iframe[^>]+src="([^"]+)"', public.text)
         if not inner_match:
             return None
         inner_url = html.unescape(inner_match.group(1))
-        if 'playerjs.php' not in inner_url:
-            self.log('unsupported player: %s' % inner_url)
+        if 'playerjs.php' in inner_url:
+            return self.resolve_playerjs(inner_url, public_url, headers)
+        if 'ok.ru/videoembed' in inner_url:
+            return self.resolve_ok(inner_url, public_url)
+        if 'rutube.ru/play/embed' in inner_url:
+            return self.resolve_rutube(inner_url)
+        self.log('unsupported player: %s' % inner_url)
+        return None
+
+    def stream_candidates(self, value):
+        result = []
+        for item in (value or '').replace('\\/', '/').split(' or '):
+            item = html.unescape(item.strip())
+            if item and item not in result:
+                result.append(item)
+        return result
+
+    def check_stream(self, url):
+        if not url:
             return None
-        inner_headers = dict(headers)
-        inner_headers['Referer'] = public_url
-        inner_headers['Sec-Fetch-Site'] = 'same-origin'
         try:
-            player = self.session.get(inner_url, headers=inner_headers, timeout=30)
+            response = self.session.get(
+                url, headers={'Referer': self.base_url + '/'}, stream=True, timeout=20
+            )
+            if response.status_code == 200:
+                return response.url
+            response.close()
         except Exception as exc:
-            self.log('playerjs error: %s' % exc)
-            return None
-        file_match = re.search(r'generatedFile\s*=\s*"([^"]+)"', player.text)
-        if not file_match:
-            return None
-        value = file_match.group(1).replace('\\/', '/')
-        urls = [item.strip() for item in value.split(' or ') if item.strip()]
-        for url in urls:
-            url = html.unescape(url)
+            self.log('stream check error %s: %s' % (url, exc))
+        return None
+
+    def resolve_playerjs(self, inner_url, public_url, headers):
+        query = urllib.parse.parse_qs(urllib.parse.urlparse(inner_url).query)
+        files = self.stream_candidates(' or '.join(query.get('file') or []))
+        if not files:
+            inner_headers = dict(headers)
+            inner_headers['Referer'] = public_url
+            inner_headers['Sec-Fetch-Site'] = 'same-origin'
             try:
-                response = self.session.get(url, headers={'Referer': self.base_url + '/'}, stream=True, timeout=20)
-                if response.status_code == 200:
-                    return response.url
-                response.close()
+                player = self.session.get(inner_url, headers=inner_headers, timeout=30)
             except Exception as exc:
-                self.log('stream check error %s: %s' % (url, exc))
+                self.log('playerjs error: %s' % exc)
+                return None
+            if player.status_code != 200:
+                self.log('playerjs HTTP %s %s' % (player.status_code, inner_url))
+                return None
+            file_match = re.search(r'generatedFile\s*=\s*"([^"]+)"', player.text)
+            if not file_match:
+                return None
+            files = self.stream_candidates(file_match.group(1))
+        for url in files:
+            stream = self.check_stream(url)
+            if stream:
+                return stream
+        return None
+
+    def resolve_ok(self, embed_url, referer):
+        text = self.get_text(embed_url, headers={'Referer': referer})
+        if not text:
+            return None
+        text = html.unescape(text).replace('\\/', '/')
+        for key in ('hlsMasterPlaylistUrl', 'hlsPlaybackMasterPlaylistUrl',
+                    'hlsManifestUrl', 'liveManifestUrl'):
+            match = re.search(r'"%s"\s*:\s*"([^"]+)"' % key, text)
+            if not match:
+                continue
+            for url in self.stream_candidates(match.group(1)):
+                stream = self.check_stream(url)
+                if stream:
+                    return stream
+        return None
+
+    def resolve_rutube(self, embed_url):
+        match = re.search(r'/play/embed/([0-9a-zA-Z]+)', embed_url)
+        if not match:
+            return None
+        api_url = 'https://rutube.ru/api/play/options/%s/?format=json' % match.group(1)
+        try:
+            response = self.session.get(
+                api_url, headers={'Referer': embed_url}, timeout=30
+            )
+            if response.status_code != 200:
+                self.log('rutube options HTTP %s %s' % (response.status_code, api_url))
+                return None
+            data = response.json()
+        except Exception as exc:
+            self.log('rutube error: %s' % exc)
+            return None
+        streams = (data.get('live_streams') or {}).get('hls') or []
+        for item in streams:
+            stream = self.check_stream(item.get('url'))
+            if stream:
+                return stream
         return None
 
     def play(self, slug, name):
@@ -357,108 +431,105 @@ class Tivix():
                 pass
         xbmcplugin.setResolvedUrl(self.handle, True, item)
 
-    def fetch_now_program(self, slug):
-        url = ('https://programma-peredach.com/iframe/kanal_%s/na_segodnya/'
-               '?i_set_theme=telik&i_set_title=empty' % slug)
+    def get_what_data(self):
+        url = self.base_url + '/what/data.php'
         try:
-            response = self.session.get(url, timeout=20)
-            if response.status_code != 200:
-                return None
-            text = response.text
-        except Exception:
-            return None
-        match = re.search(
-            r'<div class="pItem simple\s+active">\s*<a[^>]*class="general"[^>]*>(.*?)</a>',
-            text, re.S
-        )
-        if not match:
-            return None
-        block = match.group(1)
-        time_match = re.search(r'class="time">\s*([0-9]{1,2}:[0-9]{2})', block)
-        parts = [
-            self.clean(span)
-            for span in re.findall(
-                r'<span class="(?:primary|secondary|third|sn)[^"]*">(.*?)</span>',
-                block, re.S
+            response = self.session.get(
+                url, params={'_': int(time.time() * 1000)}, timeout=30
             )
-        ]
-        desc_match = re.search(r'<div class="description">(.*?)</div>', block, re.S)
-        timeline = re.search(r'data-time-start="([^"]+)"\s+data-time-stop="([^"]+)"', block)
-        return {
-            'time': time_match.group(1) if time_match else '',
-            'title': ' '.join(part for part in parts if part),
-            'desc': self.clean(desc_match.group(1)) if desc_match else '',
-            'stop': timeline.group(2) if timeline else '',
-        }
+            if response.status_code != 200:
+                self.log('HTTP %s %s' % (response.status_code, url))
+                return None
+            data = response.json()
+        except Exception as exc:
+            self.log('what data error %s: %s' % (url, exc))
+            return None
+        return data if isinstance(data, dict) else None
 
-    def now(self, cat=None):
-        data = self.get_channels_data()
-        channels = data.get('channels') or {}
-        categories = data.get('categories') or []
+    def channel_cats(self, channels):
+        site_channels = self.get_channels_data().get('channels') or {}
+        result = {}
+        for channel in channels:
+            url = channel.get('url') or ''
+            slug = url.rsplit('/', 1)[-1]
+            if slug.endswith('.html'):
+                slug = slug[:-5]
+            result[channel.get('id')] = (site_channels.get(slug) or {}).get('cats') or []
+        return result
+
+    def what(self, cat=None):
+        data = self.get_what_data()
+        channels = (data or {}).get('channels') or []
         if not channels:
-            self.notify('Не удалось загрузить каналы')
-            self.end('files')
+            self.notify('Не удалось загрузить передачи')
+            self.end('videos')
             return
+
+        cats = self.channel_cats(channels)
 
         if cat is None:
-            self.add_item('[COLOR=FF00FF00]Все каналы[/COLOR]', self.make_uri('now', cat='all'), True)
-            for category in categories:
-                self.add_item(category['title'], self.make_uri('now', cat=category['url']), True)
+            self.add_item('[COLOR=FF00FF00]Все каналы[/COLOR]', self.make_uri('what', cat='all'), True)
+            for category in self.get_channels_data().get('categories') or []:
+                if not any(category['url'] in value for value in cats.values()):
+                    continue
+                self.add_item(category['title'], self.make_uri('what', cat=category['url']), True)
             self.end('files')
             return
 
-        if cat and cat != 'all':
-            channels = {
-                slug: item for slug, item in channels.items()
-                if cat in (item.get('cats') or [])
-            }
+        if cat != 'all':
+            channels = [
+                channel for channel in channels
+                if cat in (cats.get(channel.get('id')) or [])
+            ]
+            if not channels:
+                self.notify('В категории нет каналов')
+                self.end('videos')
+                return
 
-        cache_path = os.path.join(self.profile_dir(), 'now_cache.json')
-        programs = None
-        try:
-            if os.path.exists(cache_path) and time.time() - os.path.getmtime(cache_path) < 180:
-                data = json.load(open(cache_path, encoding='utf-8'))
-                if isinstance(data, dict):
-                    programs = data
-        except Exception:
-            programs = None
+        offset = 0
+        server_time = data.get('serverTime')
+        if isinstance(server_time, (int, float)):
+            offset = server_time - time.time()
+        current_time = int(time.time() + offset)
 
-        if programs is None:
-            programs = {}
-            slugs = list(channels.keys())
-            with concurrent.futures.ThreadPoolExecutor(max_workers=16) as pool:
-                for slug, data in zip(slugs, pool.map(self.fetch_now_program, slugs)):
-                    if data and data.get('title'):
-                        programs[slug] = data
-            try:
-                os.makedirs(self.profile_dir(), exist_ok=True)
-                with open(cache_path, 'w', encoding='utf-8') as handle:
-                    json.dump(programs, handle, ensure_ascii=False)
-            except Exception:
-                pass
+        def fmt(value):
+            return time.strftime('%H:%M', time.localtime(value)) if value else '--:--'
 
-        with_program = [slug for slug in channels if slug in programs]
-        without_program = [slug for slug in channels if slug not in programs]
-
-        for slug in with_program + without_program:
-            data = channels[slug]
-            title = data.get('title') or slug
-            image = data.get('image') or self.icon
-            program = programs.get(slug)
+        for channel in channels:
+            slug = channel.get('id')
+            if not slug:
+                continue
+            title = channel.get('name') or slug
+            image = self.abs_url(channel.get('logo')) or self.icon
+            current = channel.get('current') or {}
+            upcoming = channel.get('upcoming') or []
             channel_uri = self.make_uri('channel', slug=slug, name=title, image=image)
-            if program:
-                label = '[COLOR=FF00FFFF]%s[/COLOR] — [%s] %s' % (
-                    title, program['time'], program['title']
-                )
-                info = {
-                    'title': title,
-                    'plot': 'Сейчас: %s (%s)\n%s' % (
-                        program['title'], program['time'], program['desc']
-                    ),
-                }
+
+            if current.get('title'):
+                stop = int(current.get('stop') or 0)
+                minutes = max(0, -((current_time - stop) // 60)) if stop else 0
+                label = '[COLOR=FF00FFFF]%s[/COLOR] — %s' % (title, current['title'])
+                plot = ['Сейчас: %s (%s-%s)' % (
+                    current['title'],
+                    fmt(int(current.get('start') or 0)),
+                    fmt(stop),
+                )]
+                if minutes:
+                    label += ' [COLOR=FF888888](ещё %d мин)[/COLOR]' % minutes
+                    plot[0] += ', ещё %d мин' % minutes
+                if upcoming:
+                    plot.append('Далее:')
+                    for program in upcoming[:3]:
+                        plot.append('%s-%s  %s' % (
+                            fmt(int(program.get('start') or 0)),
+                            fmt(int(program.get('stop') or 0)),
+                            program.get('title') or '',
+                        ))
+                info = {'title': title, 'plot': '\n'.join(plot)}
             else:
                 label = title
                 info = {'title': title}
+
             self.add_item(
                 label,
                 self.make_uri('play', slug=slug, name=title),
