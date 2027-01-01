@@ -103,58 +103,92 @@ def _open_ws(url, timeout):
     return sock
 
 
-def get_alloha_hashes(pnr, pnk, timeout=3.0):
+def _playback_message(resolution, track_id):
+    return json.dumps({
+        'type': 'playback_start',
+        'current_time': 0,
+        'resolution': resolution or '',
+        'track_id': track_id or '',
+        'speed': 1,
+        'subtitle': -1,
+        'ts': int(time.time() * 1000),
+    })
+
+
+def _read_config_update(sock, deadline):
+    while time.time() < deadline:
+        try:
+            fin, opcode, payload = _read_frame(sock)
+        except socket.timeout:
+            continue
+        if opcode == 0x9:
+            _send_frame(sock, 0xA, payload)
+            continue
+        if opcode == 0x8:
+            return None
+        if opcode != 0x1:
+            continue
+        try:
+            data = json.loads(payload.decode('utf-8', 'replace'))
+        except ValueError:
+            continue
+        if (
+            isinstance(data, dict)
+            and data.get('type') == 'config_update'
+            and (data.get('edge_hash') or data.get('playlist_hash'))
+        ):
+            return data.get('edge_hash'), data.get('playlist_hash')
+    return None
+
+
+def get_alloha_configs(pnr, pnk, requests, timeout=3.0, budget=8.0):
+    configs = {}
     if not pnr or not pnk:
-        return None, None
-    url = '%s?sid=%s&v=2.1&t=%d' % (
-        pnr,
-        quote(pnk, safe=''),
-        int(time.time() * 1000),
-    )
+        return configs
+    pending = []
+    for item in requests or []:
+        key = (str(item[0] or ''), str(item[1] or ''))
+        if key not in pending:
+            pending.append(key)
+    if not pending:
+        return configs
     sock = None
     try:
+        url = '%s?sid=%s&v=2.1&t=%d' % (
+            pnr,
+            quote(pnk, safe=''),
+            int(time.time() * 1000),
+        )
         sock = _open_ws(url, timeout)
-        message = json.dumps({
-            'type': 'playback_start',
-            'current_time': 0,
-            'resolution': '',
-            'track_id': '',
-            'speed': 1,
-            'subtitle': -1,
-            'ts': int(time.time() * 1000),
-        })
-        _send_frame(sock, 0x1, message.encode('utf-8'))
-        deadline = time.time() + timeout
-        while time.time() < deadline:
-            try:
-                fin, opcode, payload = _read_frame(sock)
-            except socket.timeout:
-                continue
-            if opcode == 0x9:
-                _send_frame(sock, 0xA, payload)
-                continue
-            if opcode == 0x8:
-                return None, None
-            if opcode == 0x1:
-                try:
-                    data = json.loads(payload.decode('utf-8', 'replace'))
-                except ValueError:
-                    continue
-                if (
-                    isinstance(data, dict)
-                    and data.get('type') == 'config_update'
-                    and data.get('edge_hash')
-                ):
-                    return (
-                        data.get('edge_hash'),
-                        data.get('playlist_hash'),
-                    )
-        return None, None
+        sock.settimeout(timeout)
+        deadline = time.time() + budget
+        for key in pending:
+            if time.time() >= deadline:
+                break
+            _send_frame(
+                sock, 0x1, _playback_message(key[0], key[1]).encode('utf-8')
+            )
+            config = _read_config_update(
+                sock, min(deadline, time.time() + timeout)
+            )
+            if not config:
+                break
+            configs[key] = config
     except Exception:
-        return None, None
+        pass
     finally:
         if sock is not None:
             try:
                 sock.close()
             except Exception:
                 pass
+    return configs
+
+
+def get_alloha_hashes(pnr, pnk, timeout=3.0, resolution='', track_id=''):
+    configs = get_alloha_configs(
+        pnr, pnk, [(resolution, track_id)], timeout=timeout, budget=timeout
+    )
+    return configs.get(
+        (str(resolution or ''), str(track_id or '')), (None, None)
+    )

@@ -15,7 +15,7 @@ from .reyhoho_http import (
     USER_AGENT_FIREFOX,
     make_session,
 )
-from .reyhoho_ws import get_alloha_hashes
+from .reyhoho_ws import get_alloha_configs, get_alloha_hashes
 
 SITE_REFERER = 'https://reyhoho.fun/'
 ALLOHA_GUARD = (
@@ -510,15 +510,33 @@ class AllohaResolver(object):
                     if attempt < 2:
                         time.sleep(1.0)
                     continue
-                edge_hash, playlist_hash = get_alloha_hashes(
-                    payload.get('pnr'), payload.get('pnk'), timeout=6.0
-                )
-                if not edge_hash and not playlist_hash:
-                    edge_hash, playlist_hash = get_alloha_hashes(
-                        payload.get('pnr'), payload.get('pnk'), timeout=6.0
+                source_controls = {}
+                controls_requests = []
+                for source in chosen:
+                    top_key = ''
+                    quality_keys = [
+                        key for key, value in (source.get('quality') or {}).items()
+                        if value
+                    ]
+                    if quality_keys:
+                        top_key = str(max(
+                            quality_keys,
+                            key=lambda key: _to_int(
+                                re.sub(r'[^0-9]', '', str(key)), 0
+                            ),
+                        ))
+                    key = (top_key, str(source.get('audioId') or '1'))
+                    source_controls[id(source)] = key
+                    controls_requests.append(key)
+                controls_map = {}
+                if payload.get('pnr') and payload.get('pnk'):
+                    controls_map = get_alloha_configs(
+                        payload.get('pnr'),
+                        payload.get('pnk'),
+                        controls_requests,
+                        timeout=4.0,
+                        budget=10.0,
                     )
-                manifest_controls = playlist_hash or pnc[0]
-                stream_controls = edge_hash or pnc[0]
                 source_quality = (
                     leaf.get('quality')
                     or (file_list.get('active') or {}).get('quality')
@@ -529,6 +547,11 @@ class AllohaResolver(object):
                 for source in chosen:
                     qualities = source.get('quality') or {}
                     label = source.get('label') or 'Alloha'
+                    edge_hash, playlist_hash = controls_map.get(
+                        source_controls.get(id(source)), (None, None)
+                    )
+                    manifest_controls = playlist_hash or edge_hash or pnc[0]
+                    stream_controls = edge_hash or playlist_hash or pnc[0]
                     base_headers = {
                         'User-Agent': USER_AGENT_FIREFOX,
                         'Referer': origin + '/',
